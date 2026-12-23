@@ -5,12 +5,13 @@ import * as maplibregl from "maplibre-gl";
 import "maplibre-gl/dist/maplibre-gl.css";
 import { MapLibreOverlay } from "@deck.gl/maplibre";
 import {
-  ColumnLayer,
+  IconLayer,
   PathLayer,
   PolygonLayer,
   ScatterplotLayer,
   TextLayer,
 } from "@deck.gl/layers";
+import { Compass, Minus, Plus } from "lucide-react";
 import {
   ANCHORS,
   CORRIDOR_CENTER,
@@ -47,13 +48,24 @@ const CAMERA_PRESETS: Record<
   CameraPreset,
   { center: [number, number]; zoom: number; pitch: number; bearing: number }
 > = {
-  overview: { center: CORRIDOR_CENTER, zoom: CORRIDOR_ZOOM, pitch: 50, bearing: 0 },
-  sylhet: { center: ANCHORS.sylhetCenter, zoom: 12.6, pitch: 54, bearing: -12 },
-  chhatak: { center: ANCHORS.chhatakTown, zoom: 12.5, pitch: 52, bearing: 8 },
-  sunamganj: { center: ANCHORS.sunamganjTown, zoom: 12.5, pitch: 52, bearing: -6 },
+  // Flat 2D top-down: beacons, dot-grid zones and labels read at a glance.
+  overview: { center: CORRIDOR_CENTER, zoom: CORRIDOR_ZOOM, pitch: 0, bearing: 0 },
+  sylhet: { center: ANCHORS.sylhetCenter, zoom: 12.6, pitch: 0, bearing: 0 },
+  chhatak: { center: ANCHORS.chhatakTown, zoom: 12.5, pitch: 0, bearing: 0 },
+  sunamganj: { center: ANCHORS.sunamganjTown, zoom: 12.5, pitch: 0, bearing: 0 },
 };
 
-const BASEMAP_STYLE = "https://tiles.openfreemap.org/styles/dark";
+const BASEMAP_STYLES = {
+  dark: "https://tiles.openfreemap.org/styles/dark",
+  light: "https://tiles.openfreemap.org/styles/positron",
+} as const;
+
+type MapTheme = keyof typeof BASEMAP_STYLES;
+
+function currentTheme(): MapTheme {
+  if (typeof document === "undefined") return "dark";
+  return document.documentElement.dataset.theme === "light" ? "light" : "dark";
+}
 
 let workerConfigured = false;
 function ensureMapLibreWorker() {
@@ -155,11 +167,6 @@ function buildDashedSegments(
   return segments;
 }
 
-function floodStageElevationM(stage: FloodStage, floodLevelM: number): number {
-  const excess = Math.max(0, floodLevelM - stage.thresholdM);
-  return Math.min(stage.maxHeightM, 0.2 + excess * 0.65) * 55;
-}
-
 function buildPathMetrics(path: [number, number][]): PathMetrics {
   const cumDist: number[] = [0];
   let total = 0;
@@ -192,14 +199,124 @@ function interpolateAlongMetrics(
   return points[points.length - 1];
 }
 
-function alertColor(alert: SosAlert, isSelected: boolean): [number, number, number, number] {
-  if (alert.status === "RESCUED") {
-    return [16, 185, 129, 85];
+type Rgba = [number, number, number, number];
+
+const BEACON_COLORS = {
+  critical: "#F05252",
+  high: "#F59E0B",
+  monitor: "#3DD68C",
+  rescued: "#5E7A6E",
+  depot: "#4ADE80",
+  shelter: "#38BDF8",
+  hospital: "#38BDF8",
+} as const;
+
+function alertBeaconColor(alert: SosAlert): string {
+  if (alert.status === "RESCUED") return BEACON_COLORS.rescued;
+  if (alert.priority === "CRITICAL") return BEACON_COLORS.critical;
+  if (alert.priority === "HIGH") return BEACON_COLORS.high;
+  return BEACON_COLORS.monitor;
+}
+
+function hexToRgba(hex: string, alpha: number): Rgba {
+  const n = parseInt(hex.slice(1), 16);
+  return [(n >> 16) & 255, (n >> 8) & 255, n & 255, alpha];
+}
+
+/**
+ * Flat circular beacon icons as crisp SVG data-URLs: solid semantic disc,
+ * dark centered glyph (triangle-alert / shield / check), thin dark rim so
+ * the disc separates from both dark and light basemaps.
+ */
+const GLYPHS = {
+  alert:
+    '<path d="M24 13.5 35.5 33.5H12.5Z" fill="none" stroke="#14181B" stroke-width="3" stroke-linejoin="round"/><path d="M24 21v6" stroke="#14181B" stroke-width="3" stroke-linecap="round"/><circle cx="24" cy="30.4" r="1.7" fill="#14181B"/>',
+  shield:
+    '<path d="M24 11.5 34 15.4v8.1c0 6.4-4.2 10.6-10 13-5.8-2.4-10-6.6-10-13v-8.1Z" fill="none" stroke="#14181B" stroke-width="3" stroke-linejoin="round"/>',
+  check:
+    '<path d="M15.5 24.5 21.5 30.5 33 17.5" fill="none" stroke="#F3F5F6" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round"/>',
+} as const;
+
+const iconCache = new Map<string, string>();
+function beaconIcon(color: string, glyph: keyof typeof GLYPHS): string {
+  const key = `${color}:${glyph}`;
+  const cached = iconCache.get(key);
+  if (cached) return cached;
+  const svg =
+    `<svg xmlns="http://www.w3.org/2000/svg" width="96" height="96" viewBox="0 0 48 48">` +
+    `<circle cx="24" cy="24" r="21.5" fill="${color}" stroke="rgba(17,21,24,0.55)" stroke-width="2"/>` +
+    GLYPHS[glyph] +
+    `</svg>`;
+  const url = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
+  iconCache.set(key, url);
+  return url;
+}
+
+interface FloodDot {
+  position: [number, number];
+  color: Rgba;
+}
+
+function pointInRing(pt: [number, number], ring: [number, number][]): boolean {
+  let inside = false;
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+    const [xi, yi] = ring[i];
+    const [xj, yj] = ring[j];
+    if (
+      yi > pt[1] !== yj > pt[1] &&
+      pt[0] < ((xj - xi) * (pt[1] - yi)) / (yj - yi) + xi
+    ) {
+      inside = !inside;
+    }
   }
-  const alpha = isSelected ? 255 : 225;
-  if (alert.priority === "CRITICAL") return [239, 68, 68, alpha];
-  if (alert.priority === "HIGH") return [245, 158, 11, alpha];
-  return [16, 185, 129, isSelected ? 245 : 200];
+  return inside;
+}
+
+/**
+ * Dot-matrix flood extent: staggered grid clipped to each active flood
+ * polygon. Dots warm from cyan/green at the shallow edge to amber, then
+ * coral-red where water stands deepest above a zone's threshold.
+ * Spacing is fixed in degrees; total is capped for the HD 620.
+ */
+const MAX_FLOOD_DOTS = 2600;
+function buildFloodDots(activeStages: FloodStage[], floodLevelM: number): FloodDot[] {
+  const dots: FloodDot[] = [];
+  const stepLng = 0.013;
+  const stepLat = 0.0115;
+  for (const stage of activeStages) {
+    const ring = stage.coordinates[0];
+    if (!ring || ring.length < 3) continue;
+    let minLng = Infinity,
+      maxLng = -Infinity,
+      minLat = Infinity,
+      maxLat = -Infinity;
+    for (const [lng, lat] of ring) {
+      if (lng < minLng) minLng = lng;
+      if (lng > maxLng) maxLng = lng;
+      if (lat < minLat) minLat = lat;
+      if (lat > maxLat) maxLat = lat;
+    }
+    const excess = floodLevelM - stage.thresholdM;
+    const color: Rgba =
+      excess >= 1.1
+        ? [240, 82, 82, 215]
+        : excess >= 0.55
+          ? [245, 158, 11, 205]
+          : excess >= 0.2
+            ? [56, 189, 248, 195]
+            : [61, 214, 140, 185];
+    let row = 0;
+    for (let lat = minLat; lat <= maxLat; lat += stepLat, row += 1) {
+      const offset = row % 2 === 0 ? 0 : stepLng / 2;
+      for (let lng = minLng + offset; lng <= maxLng; lng += stepLng) {
+        if (dots.length >= MAX_FLOOD_DOTS) return dots;
+        if (pointInRing([lng, lat], ring)) {
+          dots.push({ position: [lng, lat], color });
+        }
+      }
+    }
+  }
+  return dots;
 }
 
 function shortHubLabel(name: string, kind: "depot" | "hospital" | "shelter"): string {
@@ -231,6 +348,7 @@ export default function CommandMap({
   const [hoverInfo, setHoverInfo] = useState<HoverInfo | null>(null);
   const [animProgress, setAnimProgress] = useState(0);
   const [currentZoom, setCurrentZoom] = useState(CORRIDOR_ZOOM);
+  const [mapTheme, setMapTheme] = useState<MapTheme>("dark");
   const hasMountedPresetRef = useRef(false);
 
   useEffect(() => {
@@ -292,6 +410,12 @@ export default function CommandMap({
     return out;
   }, [hubMarkers]);
 
+  // Dot-matrix flood extent, rebuilt only when the water level moves
+  const floodDots = useMemo<FloodDot[]>(() => {
+    const active = FLOOD_STAGES.filter((z) => floodLevelM >= z.thresholdM);
+    return buildFloodDots(active, floodLevelM);
+  }, [floodLevelM]);
+
   // Precompute combined active dispatch polyline metrics for constant-speed animation
   const activeRouteMetrics = useMemo<PathMetrics | null>(() => {
     if (!activeDispatch) return null;
@@ -341,13 +465,15 @@ export default function CommandMap({
 
     ensureMapLibreWorker();
 
+    const initialTheme = currentTheme();
+    setMapTheme(initialTheme);
     const map = new maplibregl.Map({
       container,
-      style: BASEMAP_STYLE,
+      style: BASEMAP_STYLES[initialTheme],
       center: CORRIDOR_CENTER,
       zoom: CORRIDOR_ZOOM,
-      pitch: 50,
-      maxPitch: 62,
+      pitch: 0,
+      maxPitch: 0,
       bearing: 0,
       canvasContextAttributes: { antialias: false },
       pixelRatio: 1,
@@ -360,7 +486,6 @@ export default function CommandMap({
       layers: [],
     });
 
-    map.addControl(new maplibregl.NavigationControl({ visualizePitch: true }), "top-right");
     map.addControl(overlay);
 
     const handleZoom = () => {
@@ -394,31 +519,69 @@ export default function CommandMap({
     };
   }, []);
 
+  // Follow the navbar theme toggle: swap basemap, keep overlay + camera.
+  useEffect(() => {
+    const observer = new MutationObserver(() => {
+      const next = currentTheme();
+      setMapTheme((prev) => {
+        if (prev !== next) {
+          mapRef.current?.setStyle(BASEMAP_STYLES[next]);
+        }
+        return next;
+      });
+    });
+    observer.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ["data-theme"],
+    });
+    return () => observer.disconnect();
+  }, []);
+
   // Build & push deck.gl layers
   const layers = useMemo(() => {
     const activeFloodStages = FLOOD_STAGES.filter((z) => floodLevelM >= z.thresholdM);
 
-    const floodLayer = new PolygonLayer<FloodStage>({
+    // Faint flat fill under the dot matrix; town names stay readable.
+    const floodFillLayer = new PolygonLayer<FloodStage>({
       id: "flood-zones",
       data: activeFloodStages,
       visible: activeFloodStages.length > 0,
-      extruded: true,
-      wireframe: false,
+      extruded: false,
       filled: true,
-      stroked: true,
-      lineWidthMinPixels: 1,
+      stroked: false,
       getPolygon: (d) => d.coordinates,
-      getElevation: (d) => floodStageElevationM(d, floodLevelM),
-      getFillColor: (d) => {
-        const intensity = Math.min(1, (floodLevelM - d.thresholdM) / 1.4);
-        const alpha = Math.round(28 + intensity * 44);
-        return [14, 148, 214, alpha];
-      },
-      getLineColor: [34, 211, 238, 105],
-      updateTriggers: {
-        getElevation: [floodLevelM],
-        getFillColor: [floodLevelM],
-      },
+      getFillColor: [56, 189, 248, 26],
+      pickable: false,
+    });
+
+    // Dashed hairline perimeter around each active flood zone.
+    const floodPerimeterPaths = activeFloodStages.flatMap((stage) =>
+      buildDashedSegments(stage.coordinates[0] ?? [], 0).map((seg) => ({
+        path: seg,
+      }))
+    );
+    const floodPerimeterLayer = new PathLayer<{ path: [number, number, number][] }>({
+      id: "flood-perimeter",
+      data: floodPerimeterPaths,
+      visible: floodPerimeterPaths.length > 0,
+      widthUnits: "pixels",
+      widthMinPixels: 1.2,
+      capRounded: true,
+      parameters: { depthCompare: "always" },
+      getPath: (d) => d.path,
+      getColor: [125, 211, 252, 150],
+      pickable: false,
+    });
+
+    const floodDotLayer = new ScatterplotLayer<FloodDot>({
+      id: "flood-dot-grid",
+      data: floodDots,
+      visible: floodDots.length > 0,
+      radiusUnits: "pixels",
+      parameters: { depthCompare: "always" },
+      getPosition: (d) => d.position,
+      getRadius: 2.6,
+      getFillColor: (d) => d.color,
       pickable: false,
     });
 
@@ -426,53 +589,67 @@ export default function CommandMap({
       id: "corridor-roads",
       data: edgeSegments,
       widthUnits: "pixels",
-      widthMinPixels: 1.5,
+      widthMinPixels: 1.2,
+      capRounded: true,
+      jointRounded: true,
       parameters: { depthCompare: "always" },
       getPath: (d) => d.path,
       getWidth: (d) => {
-        if (d.mode === "water") return 1.6;
-        if (floodLevelM >= d.floodThresholdM) {
-          return floodLevelM - d.floodThresholdM >= 0.4 ? 4.2 : 3.4;
-        }
-        return 1.8;
+        if (d.mode === "water") return 1.4;
+        if (floodLevelM >= d.floodThresholdM) return 3;
+        return 1.5;
       },
       getColor: (d) => {
-        if (d.mode === "water") return [34, 211, 238, 110];
+        if (d.mode === "water") return [56, 189, 248, 105];
         if (floodLevelM >= d.floodThresholdM) {
           return floodLevelM - d.floodThresholdM >= 0.4
-            ? [239, 68, 68, 240]
-            : [245, 158, 11, 235];
+            ? [239, 83, 80, 235]
+            : [245, 158, 11, 230];
         }
-        return [148, 163, 184, 120];
+        return mapTheme === "dark" ? [154, 163, 168, 95] : [75, 85, 91, 110];
       },
       updateTriggers: {
-        getColor: [floodLevelM],
+        getColor: [floodLevelM, mapTheme],
         getWidth: [floodLevelM],
       },
       pickable: false,
     });
 
-    const hubsLayer = new ScatterplotLayer<HubMarker>({
-      id: "corridor-hubs",
+    // Depots & shelters: shield beacons with a soft concentric halo.
+    const hubHaloLayer = new ScatterplotLayer<HubMarker>({
+      id: "hub-halos",
       data: hubMarkers,
-      pickable: true,
       radiusUnits: "pixels",
       parameters: { depthCompare: "always" },
       getPosition: (d) => d.coordinates,
-      getRadius: (d) => (d.kind === "depot" ? 6.5 : 5),
-      getFillColor: (d) => {
-        // Hollow emerald ring for depots so they stand apart from SOS pillars
-        if (d.kind === "depot") return [5, 10, 18, 245];
-        if (d.kind === "hospital") return [224, 242, 254, 245];
-        return [34, 211, 238, 225];
-      },
-      getLineColor: (d) => {
-        if (d.kind === "depot") return [16, 185, 129, 255];
-        return [5, 10, 18, 240];
-      },
+      getRadius: 21,
+      getFillColor: (d) =>
+        hexToRgba(d.kind === "depot" ? BEACON_COLORS.depot : BEACON_COLORS.shelter, 34),
       stroked: true,
-      getLineWidth: (d) => (d.kind === "depot" ? 2.5 : 1.5),
+      getLineColor: (d) =>
+        hexToRgba(d.kind === "depot" ? BEACON_COLORS.depot : BEACON_COLORS.shelter, 110),
+      getLineWidth: 1.2,
       lineWidthUnits: "pixels",
+      pickable: false,
+    });
+
+    const hubsLayer = new IconLayer<HubMarker>({
+      id: "corridor-hubs",
+      data: hubMarkers,
+      pickable: true,
+      sizeUnits: "pixels",
+      parameters: { depthCompare: "always" },
+      getPosition: (d) => d.coordinates,
+      getIcon: (d) => ({
+        url: beaconIcon(
+          d.kind === "depot" ? BEACON_COLORS.depot : BEACON_COLORS.shelter,
+          "shield"
+        ),
+        width: 96,
+        height: 96,
+        anchorY: 48,
+      }),
+      getSize: 27,
       onHover: (info) => {
         if (info.object) {
           const obj = info.object as HubMarker;
@@ -481,7 +658,7 @@ export default function CommandMap({
             y: info.y,
             title: obj.name,
             subtitle: obj.detail,
-            accent: obj.kind === "depot" ? "#10B981" : "#22D3EE",
+            accent: obj.kind === "depot" ? BEACON_COLORS.depot : BEACON_COLORS.shelter,
           });
         } else {
           setHoverInfo(null);
@@ -495,40 +672,74 @@ export default function CommandMap({
       visible: currentZoom >= 10.3,
       getPosition: (d) => d.coordinates,
       getText: (d) => d.shortLabel,
-      getSize: 9.5,
-      getColor: [203, 213, 225, 230],
-      getPixelOffset: [0, 13],
+      getSize: 10,
+      getColor: mapTheme === "dark" ? [243, 245, 246, 235] : [17, 21, 24, 235],
+      getPixelOffset: [0, 16],
       getTextAnchor: "middle",
       getAlignmentBaseline: "top",
       background: true,
-      getBackgroundColor: [5, 10, 18, 195],
-      backgroundPadding: [3, 1, 3, 1],
-      fontFamily: "Inter, system-ui, sans-serif",
-      fontWeight: 600,
+      getBackgroundColor:
+        mapTheme === "dark" ? [24, 28, 31, 205] : [255, 255, 255, 215],
+      backgroundPadding: [5, 2, 5, 2],
+      fontFamily: "Outfit, system-ui, sans-serif",
+      fontWeight: 500,
+      pickable: false,
+      updateTriggers: {
+        getColor: [mapTheme],
+        getBackgroundColor: [mapTheme],
+      },
+    });
+
+    // SOS beacons: static concentric halos + flat icon disc. No animation,
+    // no extrusion — calm at rest, color carries the urgency.
+    const sosHaloLayer = new ScatterplotLayer<SosAlert>({
+      id: "sos-halos",
+      data: alerts,
+      radiusUnits: "pixels",
+      parameters: { depthCompare: "always" },
+      getPosition: (d) => d.location.coordinates,
+      getRadius: (d) =>
+        d._id === selectedAlertId ? 31 : d.priority === "CRITICAL" ? 27 : 23,
+      getFillColor: (d) =>
+        hexToRgba(alertBeaconColor(d), d.status === "RESCUED" ? 18 : 36),
+      stroked: true,
+      getLineColor: (d) =>
+        d._id === selectedAlertId
+          ? mapTheme === "dark"
+            ? [245, 247, 248, 230]
+            : [17, 21, 24, 220]
+          : hexToRgba(alertBeaconColor(d), d.status === "RESCUED" ? 55 : 115),
+      getLineWidth: (d) => (d._id === selectedAlertId ? 1.8 : 1.2),
+      lineWidthUnits: "pixels",
+      updateTriggers: {
+        getRadius: [selectedAlertId],
+        getLineColor: [selectedAlertId, mapTheme],
+        getLineWidth: [selectedAlertId],
+      },
       pickable: false,
     });
 
-    const sosColumnsLayer = new ColumnLayer<SosAlert>({
-      id: "sos-pillars",
+    const sosBeaconLayer = new IconLayer<SosAlert>({
+      id: "sos-beacons",
       data: alerts,
-      diskResolution: 12,
-      extruded: true,
-      radius: 420,
-      elevationScale: 1,
       pickable: true,
+      sizeUnits: "pixels",
+      parameters: { depthCompare: "always" },
       getPosition: (d) => d.location.coordinates,
-      getElevation: (d) => {
-        if (d.status === "RESCUED") return 180;
-        const base = 600 + d.urgencyScore * 38;
-        return d._id === selectedAlertId ? base * 1.18 : base;
-      },
-      getFillColor: (d) => alertColor(d, d._id === selectedAlertId),
-      getLineColor: (d) =>
-        d._id === selectedAlertId ? [241, 245, 249, 255] : [5, 10, 18, 140],
-      lineWidthMinPixels: 1,
+      getIcon: (d) => ({
+        url: beaconIcon(
+          alertBeaconColor(d),
+          d.status === "RESCUED" ? "check" : "alert"
+        ),
+        width: 96,
+        height: 96,
+        anchorY: 48,
+      }),
+      getSize: (d) =>
+        d.status === "RESCUED" ? 23 : d._id === selectedAlertId ? 35 : 30,
+      getColor: (d) => [255, 255, 255, d.status === "RESCUED" ? 150 : 255],
       updateTriggers: {
-        getElevation: [selectedAlertId],
-        getFillColor: [selectedAlertId],
+        getSize: [selectedAlertId],
       },
       onClick: (info) => {
         if (info.object) {
@@ -538,20 +749,12 @@ export default function CommandMap({
       onHover: (info) => {
         if (info.object) {
           const a = info.object as SosAlert;
-          const accent =
-            a.status === "RESCUED"
-              ? "#10B981"
-              : a.priority === "CRITICAL"
-                ? "#EF4444"
-                : a.priority === "HIGH"
-                  ? "#F59E0B"
-                  : "#10B981";
           setHoverInfo({
             x: info.x,
             y: info.y,
-            title: `${a.priority} · ${a.name} (${a.headcount})`,
-            subtitle: `${a.areaLabel} — ${a.status}`,
-            accent,
+            title: `${a.name} · ${a.headcount} people`,
+            subtitle: `${a.priority} — ${a.areaLabel} · ${a.status}`,
+            accent: alertBeaconColor(a),
           });
         } else {
           setHoverInfo(null);
@@ -559,12 +762,8 @@ export default function CommandMap({
       },
     });
 
-    // Flat constant elevation slightly above the active flood slab (no slope / zero peaks)
-    const maxFloodElevationM = activeFloodStages.reduce(
-      (max, stage) => Math.max(max, floodStageElevationM(stage, floodLevelM)),
-      0
-    );
-    const routeElevationM = activeFloodStages.length > 0 ? maxFloodElevationM + 14 : 6;
+    // Routes lie flat on the 2D map, above dots and roads by draw order.
+    const routeElevationM = 0;
 
     const cleanInbound = activeDispatch
       ? sanitizeRouteCoords(activeDispatch.inboundRoute)
@@ -611,8 +810,8 @@ export default function CommandMap({
 
     // ROAD: solid amber (#F59E0B) | BOAT: bright sky-blue (#38BDF8) dashed over wider water-channel halo
     const inboundGlowColor: [number, number, number, number] = isBoatMode
-      ? [14, 165, 233, 95]
-      : [245, 158, 11, 80];
+      ? [56, 189, 248, 70]
+      : [245, 158, 11, 60];
 
     const dispatchRouteGlowLayer = new PathLayer<{
       path: RouteCoord[];
@@ -622,15 +821,15 @@ export default function CommandMap({
       data: glowRoutes,
       visible: glowRoutes.length > 0,
       widthUnits: "pixels",
-      widthMinPixels: isBoatMode ? 11 : 9,
+      widthMinPixels: isBoatMode ? 9 : 7,
       billboard: true,
       miterLimit: 2,
       capRounded: true,
       jointRounded: true,
       parameters: { depthCompare: "always" },
       getPath: (d) => d.path,
-      getWidth: (d) => (d.kind === "inbound" && isBoatMode ? 11 : 9),
-      getColor: (d) => (d.kind === "inbound" ? inboundGlowColor : [16, 185, 129, 75]),
+      getWidth: (d) => (d.kind === "inbound" && isBoatMode ? 9 : 7),
+      getColor: (d) => (d.kind === "inbound" ? inboundGlowColor : [61, 214, 140, 60]),
       updateTriggers: {
         getColor: [activeDispatch?.vehicleMode],
         getWidth: [activeDispatch?.vehicleMode],
@@ -646,7 +845,7 @@ export default function CommandMap({
       data: solidDispatchRoutes,
       visible: solidDispatchRoutes.length > 0,
       widthUnits: "pixels",
-      widthMinPixels: 3.8,
+      widthMinPixels: 3.2,
       billboard: true,
       miterLimit: 2,
       capRounded: true,
@@ -654,7 +853,7 @@ export default function CommandMap({
       parameters: { depthCompare: "always" },
       getPath: (d) => d.path,
       getColor: (d) =>
-        d.kind === "inbound" ? [245, 158, 11, 255] : [16, 185, 129, 250],
+        d.kind === "inbound" ? [245, 158, 11, 255] : [61, 214, 140, 250],
       updateTriggers: {
         getColor: [activeDispatch?.vehicleMode],
       },
@@ -669,7 +868,7 @@ export default function CommandMap({
       data: boatDashRoutes,
       visible: boatDashRoutes.length > 0,
       widthUnits: "pixels",
-      widthMinPixels: 4.5,
+      widthMinPixels: 3.6,
       billboard: true,
       capRounded: true,
       parameters: { depthCompare: "always" },
@@ -699,7 +898,7 @@ export default function CommandMap({
       getPosition: (d) => d.position,
       getRadius: 12,
       getFillColor: (d) =>
-        d.mode === "BOAT" ? [56, 189, 248, 85] : [245, 158, 11, 70],
+        d.mode === "BOAT" ? [56, 189, 248, 70] : [245, 158, 11, 60],
       pickable: false,
     });
 
@@ -716,20 +915,24 @@ export default function CommandMap({
       getRadius: 6,
       getFillColor: (d) =>
         d.mode === "BOAT" ? [56, 189, 248, 255] : [245, 158, 11, 255],
-      getLineColor: [241, 245, 249, 255],
+      getLineColor: [245, 247, 248, 255],
       stroked: true,
       lineWidthMinPixels: 2,
       pickable: false,
     });
 
     return [
-      floodLayer,
+      floodFillLayer,
+      floodDotLayer,
+      floodPerimeterLayer,
       roadsLayer,
       dispatchRouteGlowLayer,
       dispatchRouteLayer,
       boatDashLayer,
+      hubHaloLayer,
       hubsLayer,
-      sosColumnsLayer,
+      sosHaloLayer,
+      sosBeaconLayer,
       labelsLayer,
       dispatchUnitHaloLayer,
       dispatchUnitLayer,
@@ -744,6 +947,8 @@ export default function CommandMap({
     activeDispatch,
     activeUnitPoint,
     currentZoom,
+    floodDots,
+    mapTheme,
   ]);
 
   useEffect(() => {
@@ -777,77 +982,113 @@ export default function CommandMap({
     map.flyTo({
       center: focusCoord,
       zoom: Math.max(map.getZoom(), 12.2),
-      pitch: 54,
+      pitch: 0,
       duration: 900,
       essential: true,
     });
   }, [focusCoord]);
 
+  const zoomButtonClass =
+    "flex h-10 w-10 items-center justify-center rounded-xl bg-[var(--bg-surface)]/92 text-[var(--text-secondary)] shadow-[inset_0_0_0_1px_var(--hairline)] backdrop-blur-sm transition-colors hover:text-[var(--text-primary)]";
+
   return (
-    <div className="relative h-full w-full bg-[#050A12] overflow-hidden">
+    <div className="relative h-full w-full overflow-hidden bg-[var(--bg-canvas)]">
       <div ref={containerRef} className="h-full w-full" />
 
-      {/* Compact hover tooltip */}
+      {/* Zoom / compass — matte squares matching the navbar cluster */}
+      <div className="absolute right-3 top-3 z-20 flex flex-col gap-1.5">
+        <button
+          type="button"
+          aria-label="Zoom in"
+          title="Zoom in"
+          onClick={() => mapRef.current?.zoomIn({ duration: 300 })}
+          className={zoomButtonClass}
+        >
+          <Plus className="h-[18px] w-[18px]" strokeWidth={1.75} />
+        </button>
+        <button
+          type="button"
+          aria-label="Zoom out"
+          title="Zoom out"
+          onClick={() => mapRef.current?.zoomOut({ duration: 300 })}
+          className={zoomButtonClass}
+        >
+          <Minus className="h-[18px] w-[18px]" strokeWidth={1.75} />
+        </button>
+        <button
+          type="button"
+          aria-label="Reset map north"
+          title="North"
+          onClick={() => mapRef.current?.resetNorth({ duration: 300 })}
+          className={zoomButtonClass}
+        >
+          <Compass className="h-[18px] w-[18px]" strokeWidth={1.75} />
+        </button>
+      </div>
+
+      {/* Compact dark pill label, like a place tag on the map */}
       {hoverInfo && (
         <div
-          className="pointer-events-none absolute z-20 max-w-[240px] rounded border border-slate-400/20 bg-[#0A111D]/92 px-2.5 py-1.5 backdrop-blur-sm"
+          className="pointer-events-none absolute z-20 flex max-w-[280px] items-center gap-2 rounded-full bg-[#1F2428]/92 py-1.5 pl-3 pr-3.5 backdrop-blur-sm"
           style={{
-            left: Math.min(hoverInfo.x + 12, 900),
-            top: Math.max(hoverInfo.y - 44, 8),
+            left: Math.min(hoverInfo.x + 14, 980),
+            top: Math.max(hoverInfo.y - 40, 8),
           }}
         >
-          <div className="flex items-center gap-1.5">
-            <span
-              className="h-1.5 w-1.5 rounded-full shrink-0"
-              style={{ backgroundColor: hoverInfo.accent }}
-            />
-            <span className="text-[11px] font-medium text-[#F1F5F9] truncate">
+          <span
+            className="h-2 w-2 shrink-0 rounded-full"
+            style={{ backgroundColor: hoverInfo.accent }}
+          />
+          <span className="min-w-0">
+            <span className="block truncate text-[12px] font-medium leading-tight text-[#F3F5F6]">
               {hoverInfo.title}
             </span>
-          </div>
-          <div className="text-[10px] font-mono text-slate-400 truncate mt-0.5">
-            {hoverInfo.subtitle}
-          </div>
+            <span className="block truncate text-[11px] leading-tight text-[#9AA3A8]">
+              {hoverInfo.subtitle}
+            </span>
+          </span>
         </div>
       )}
 
-      {/* Compact floating legend in bottom-left of map canvas */}
+      {/* Quiet corridor legend, bottom-left of the map canvas */}
       <div
-        className="pointer-events-auto absolute bottom-3 z-10 rounded-md border border-slate-400/15 bg-[#0A111D]/90 px-2.5 py-2 backdrop-blur-sm transition-all duration-200"
+        className="pointer-events-auto absolute bottom-3 z-10 rounded-xl bg-[var(--bg-surface)]/92 px-3.5 py-2.5 shadow-[inset_0_0_0_1px_var(--hairline)] backdrop-blur-sm transition-all duration-200"
         style={{ left: `${legendOffsetPx}px` }}
       >
-        <div className="text-[9px] font-medium uppercase tracking-[0.12em] text-slate-400 mb-1.5">
-          Corridor Legend
-        </div>
-        <div className="grid grid-cols-2 gap-x-3 gap-y-1 text-[10px] text-slate-300">
-          <div className="flex items-center gap-1.5">
-            <span className="h-2.5 w-1.5 rounded-[1px] bg-[#EF4444]" />
-            <span>Critical SOS</span>
-          </div>
-          <div className="flex items-center gap-1.5">
-            <span className="h-2.5 w-1.5 rounded-[1px] bg-[#F59E0B]" />
-            <span>High SOS</span>
-          </div>
-          <div className="flex items-center gap-1.5">
-            <span className="h-2.5 w-1.5 rounded-[1px] bg-[#10B981]" />
-            <span>Monitor SOS</span>
-          </div>
-          <div className="flex items-center gap-1.5">
-            <span className="h-2.5 w-2.5 rounded-full border-[1.75px] border-[#10B981] bg-[#050A12]" />
-            <span>Rescue Depot</span>
-          </div>
-          <div className="flex items-center gap-1.5">
-            <span className="h-2 w-2 rounded-full bg-[#22D3EE]" />
-            <span>High Shelter</span>
-          </div>
-          <div className="flex items-center gap-1.5">
-            <span className="h-[2.5px] w-3 bg-[#EF4444]" />
-            <span>Submerged Rd</span>
-          </div>
-          <div className="flex items-center gap-1.5 col-span-2">
-            <span className="h-2 w-3 rounded-[1px] bg-[#0E94D6]/45 border border-[#22D3EE]/45" />
-            <span>Flood Extent</span>
-          </div>
+        <div className="grid grid-cols-2 gap-x-4 gap-y-1.5 text-[11px] text-[var(--text-secondary)]">
+          <span className="flex items-center gap-2">
+            <span className="flex h-3.5 w-3.5 items-center justify-center rounded-full bg-[#F05252] text-[8px] font-bold text-[#14181B]">!</span>
+            Critical SOS
+          </span>
+          <span className="flex items-center gap-2">
+            <span className="flex h-3.5 w-3.5 items-center justify-center rounded-full bg-[#F59E0B] text-[8px] font-bold text-[#14181B]">!</span>
+            High SOS
+          </span>
+          <span className="flex items-center gap-2">
+            <span className="flex h-3.5 w-3.5 items-center justify-center rounded-full bg-[#3DD68C] text-[8px] font-bold text-[#14181B]">!</span>
+            Monitor SOS
+          </span>
+          <span className="flex items-center gap-2">
+            <span className="h-3.5 w-3.5 rounded-full bg-[#4ADE80] shadow-[inset_0_0_0_2px_rgba(74,222,128,0.35)]" />
+            Rescue depot
+          </span>
+          <span className="flex items-center gap-2">
+            <span className="h-3.5 w-3.5 rounded-full bg-[#38BDF8]" />
+            Shelter
+          </span>
+          <span className="flex items-center gap-2">
+            <span className="h-[3px] w-4 rounded-full bg-[#EF5350]" />
+            Submerged road
+          </span>
+          <span className="col-span-2 flex items-center gap-2">
+            <span className="flex gap-[3px]" aria-hidden="true">
+              <span className="h-1.5 w-1.5 rounded-full bg-[#3DD68C]" />
+              <span className="h-1.5 w-1.5 rounded-full bg-[#38BDF8]" />
+              <span className="h-1.5 w-1.5 rounded-full bg-[#F59E0B]" />
+              <span className="h-1.5 w-1.5 rounded-full bg-[#F05252]" />
+            </span>
+            Flood extent, shallow to deep
+          </span>
         </div>
       </div>
     </div>

@@ -1,16 +1,18 @@
 import type { Metadata } from "next";
-import { Hind_Siliguri, Inter, JetBrains_Mono } from "next/font/google";
+import { Hind_Siliguri, JetBrains_Mono, Outfit } from "next/font/google";
 import "./globals.css";
 
-const inter = Inter({
-  variable: "--font-inter",
+const outfit = Outfit({
+  variable: "--font-outfit",
   subsets: ["latin"],
+  weight: ["300", "400", "500", "600", "700"],
   display: "swap",
 });
 
 const jetbrainsMono = JetBrains_Mono({
   variable: "--font-jetbrains-mono",
   subsets: ["latin"],
+  weight: ["400", "500"],
   display: "swap",
 });
 
@@ -24,8 +26,12 @@ const hindSiliguri = Hind_Siliguri({
 export const metadata: Metadata = {
   title: "AquaGrid — Flood Disaster Command Center",
   description:
-    "Real-time 3D flood response and SOS dispatch console for the Sylhet–Chhatak–Sunamganj Surma River corridor.",
+    "Real-time flood response and SOS dispatch console for the Sylhet–Chhatak–Sunamganj Surma River corridor.",
 };
+
+// Runs before first paint so the saved theme applies with no flash or
+// hydration mismatch. UI-only preference; defaults to dark.
+const themeInitScript = `(function(){try{var t=localStorage.getItem("aquagrid_theme");document.documentElement.dataset.theme=t==="light"?"light":"dark";}catch(e){document.documentElement.dataset.theme="dark";}})();`;
 
 export default function RootLayout({
   children,
@@ -35,9 +41,12 @@ export default function RootLayout({
   return (
     <html
       lang="en"
-      className={`${inter.variable} ${jetbrainsMono.variable} ${hindSiliguri.variable} dark`}
+      data-theme="dark"
+      suppressHydrationWarning
+      className={`${outfit.variable} ${jetbrainsMono.variable} ${hindSiliguri.variable}`}
     >
-      <body className="min-h-screen bg-[#050A12] text-[#F1F5F9] font-sans antialiased selection:bg-[#22D3EE]/25 selection:text-[#F1F5F9]">
+      <body className="min-h-screen bg-[var(--bg-canvas)] text-[var(--text-primary)] font-sans antialiased selection:bg-[#38BDF8]/25">
+        <script dangerouslySetInnerHTML={{ __html: themeInitScript }} />
         {children}
       </body>
     </html>
