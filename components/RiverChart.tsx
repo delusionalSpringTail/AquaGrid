@@ -2,14 +2,14 @@
 
 import { useMemo } from "react";
 import {
-  Area,
-  AreaChart,
+  Bar,
+  BarChart,
+  Cell,
   ResponsiveContainer,
   Tooltip,
   XAxis,
   YAxis,
 } from "recharts";
-import { Activity } from "lucide-react";
 import type { RiverForecastResponse } from "@/lib/types";
 
 interface RiverChartProps {
@@ -34,6 +34,9 @@ function formatShortDate(isoDate: string): string {
   const m = months[monthIdx] ?? parts[1];
   return `${day} ${m}`;
 }
+
+const SYLHET_COLOR = "#38BDF8";
+const SUNAMGANJ_COLOR = "#F59E0B";
 
 export default function RiverChart({ data, loading = false, error = null }: RiverChartProps) {
   const chartData = useMemo<ChartPoint[]>(() => {
@@ -67,130 +70,142 @@ export default function RiverChart({ data, loading = false, error = null }: Rive
   }, [data]);
 
   const isLive = data?.source === "live";
+  const latest = chartData.length > 0 ? chartData[chartData.length - 1] : null;
+  const peak = data?.peakDischarge ?? 0;
+  // Bars near the peak read as surge; the rest stay quiet neutral.
+  const surgeThreshold = peak > 0 ? peak * 0.72 : Number.POSITIVE_INFINITY;
+  const footerMax = latest ? Math.max(latest.sylhet, latest.sunamganj, 1) : 1;
 
   return (
-    <div className="px-3 py-2.5">
-      <div className="flex items-center justify-between gap-2 mb-1.5">
-        <div className="flex items-center gap-1.5 min-w-0">
-          <Activity className="w-3.5 h-3.5 text-[#22D3EE] shrink-0" strokeWidth={1.75} />
-          <span className="text-[10px] font-medium tracking-[0.12em] uppercase text-slate-400 truncate">
-            Surma Discharge
-          </span>
-        </div>
-
+    <div className="px-3 pt-3 pb-2.5">
+      {/* Quiet two-tone header, no boxy badge */}
+      <div className="flex items-baseline justify-between gap-2 px-0.5">
+        <h2 className="text-[15px] leading-none tracking-tight">
+          <span className="font-normal text-[var(--text-primary)]">Surma </span>
+          <span className="font-light text-[var(--text-secondary)]">Discharge</span>
+        </h2>
         {data ? (
-          <span
-            className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[9px] font-mono uppercase tracking-wider border ${
-              isLive
-                ? "border-[#10B981]/30 bg-[#10B981]/10 text-[#10B981]"
-                : "border-[#F59E0B]/30 bg-[#F59E0B]/10 text-[#F59E0B]"
-            }`}
-          >
+          <span className="inline-flex items-center gap-1.5 text-[11px] text-[var(--text-secondary)]">
             <span
-              className={`w-1.5 h-1.5 rounded-full ${
-                isLive ? "bg-[#10B981]" : "bg-[#F59E0B]"
-              }`}
+              className="h-1.5 w-1.5 rounded-full"
+              style={{ backgroundColor: isLive ? "#3DD68C" : "#F59E0B" }}
             />
             {isLive ? "Live" : "Fallback"}
           </span>
         ) : (
-          <span className="text-[9px] font-mono uppercase tracking-wider text-slate-500">
-            30D
-          </span>
+          <span className="text-[11px] text-[var(--text-muted)]">30 days</span>
         )}
       </div>
 
-      <div className="flex items-baseline justify-between mb-1.5">
-        <div className="flex items-baseline gap-1.5">
-          <span className="font-mono text-sm font-semibold text-[#F1F5F9] tabular-nums">
-            {data ? data.peakDischarge.toLocaleString() : "—"}
-          </span>
-          <span className="text-[10px] font-mono text-slate-500">m³/s peak</span>
+      {/* Single matte card */}
+      <div className="mt-2.5 rounded-2xl bg-[var(--bg-elevated)]/70 p-3.5">
+        <div className="flex items-end justify-between gap-2">
+          <div>
+            <div className="text-[11px] text-[var(--text-secondary)]">Peak flow</div>
+            <div className="mt-1 flex items-baseline gap-1.5">
+              <span className="text-[28px] font-light leading-none tabular-nums text-[var(--text-primary)]">
+                {data ? peak.toLocaleString() : "—"}
+              </span>
+              <span className="text-[11px] text-[var(--text-muted)]">m³/s</span>
+            </div>
+          </div>
         </div>
-        <div className="flex items-center gap-2.5 text-[9px] text-slate-400">
-          <span className="inline-flex items-center gap-1">
-            <span className="w-2 h-[2px] bg-[#22D3EE] rounded-full" />
-            Sylhet
-          </span>
-          <span className="inline-flex items-center gap-1">
-            <span className="w-2 h-[2px] bg-[#F59E0B] rounded-full" />
-            Sunamganj
-          </span>
-        </div>
-      </div>
 
-      {loading && !data ? (
-        <div className="h-[110px] rounded bg-[#101A2B]/60 border border-slate-400/10 animate-pulse flex items-center justify-center">
-          <span className="text-[10px] font-mono text-slate-500">Loading forecast…</span>
-        </div>
-      ) : error && !data ? (
-        <div className="h-[110px] rounded bg-[#101A2B]/60 border border-slate-400/10 flex items-center justify-center px-3 text-center">
-          <span className="text-[10px] text-slate-400">{error}</span>
-        </div>
-      ) : (
-        <div className="h-[110px] w-full">
-          <ResponsiveContainer width="100%" height={110}>
-            <AreaChart data={chartData} margin={{ top: 4, right: 2, left: -24, bottom: 0 }}>
-              <defs>
-                <linearGradient id="aquagridSylhetGrad" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="5%" stopColor="#22D3EE" stopOpacity={0.28} />
-                  <stop offset="95%" stopColor="#22D3EE" stopOpacity={0} />
-                </linearGradient>
-                <linearGradient id="aquagridSunamganjGrad" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="5%" stopColor="#F59E0B" stopOpacity={0.22} />
-                  <stop offset="95%" stopColor="#F59E0B" stopOpacity={0} />
-                </linearGradient>
-              </defs>
-              <XAxis
-                dataKey="label"
-                tick={{ fill: "#64748B", fontSize: 9, fontFamily: "var(--font-jetbrains-mono)" }}
-                tickLine={false}
-                axisLine={{ stroke: "rgba(148,163,184,0.12)" }}
-                interval={8}
-              />
-              <YAxis
-                tick={{ fill: "#64748B", fontSize: 9, fontFamily: "var(--font-jetbrains-mono)" }}
-                tickLine={false}
-                axisLine={false}
-                width={44}
-                tickFormatter={(v: number) => (v >= 1000 ? `${(v / 1000).toFixed(1)}k` : String(v))}
-              />
-              <Tooltip
-                contentStyle={{
-                  backgroundColor: "rgba(10, 17, 29, 0.94)",
-                  border: "1px solid rgba(148, 163, 184, 0.18)",
-                  borderRadius: "6px",
-                  padding: "6px 8px",
-                  fontSize: "10px",
-                  fontFamily: "var(--font-jetbrains-mono)",
-                  color: "#F1F5F9",
-                }}
-                labelStyle={{ color: "#94A3B8", marginBottom: "3px", fontSize: "9px" }}
-                formatter={(value, name) => [
-                  `${Number(value ?? 0).toLocaleString()} m³/s`,
-                  name === "sylhet" ? "Sylhet" : "Sunamganj",
-                ]}
-              />
-              <Area
-                type="monotone"
-                dataKey="sunamganj"
-                stroke="#F59E0B"
-                strokeWidth={1.5}
-                fill="url(#aquagridSunamganjGrad)"
-                isAnimationActive={false}
-              />
-              <Area
-                type="monotone"
-                dataKey="sylhet"
-                stroke="#22D3EE"
-                strokeWidth={1.5}
-                fill="url(#aquagridSylhetGrad)"
-                isAnimationActive={false}
-              />
-            </AreaChart>
-          </ResponsiveContainer>
-        </div>
-      )}
+        {loading && !data ? (
+          <div className="mt-3 flex h-[64px] items-center justify-center rounded-xl bg-[var(--bg-canvas)]/40">
+            <span className="text-[11px] text-[var(--text-muted)]">Loading forecast…</span>
+          </div>
+        ) : error && !data ? (
+          <div className="mt-3 flex h-[64px] items-center justify-center rounded-xl bg-[var(--bg-canvas)]/40 px-3 text-center">
+            <span className="text-[11px] text-[var(--text-secondary)]">{error}</span>
+          </div>
+        ) : (
+          <div className="mt-2 h-[64px] w-full">
+            <ResponsiveContainer width="100%" height={64}>
+              <BarChart data={chartData} margin={{ top: 2, right: 0, left: 0, bottom: 0 }} barCategoryGap="28%">
+                <XAxis
+                  dataKey="label"
+                  tick={{ fill: "var(--text-muted)", fontSize: 10 }}
+                  tickLine={false}
+                  axisLine={false}
+                  interval="preserveStartEnd"
+                  minTickGap={180}
+                />
+                <YAxis hide domain={[0, "dataMax"]} />
+                <Tooltip
+                  cursor={{ fill: "var(--hairline)" }}
+                  contentStyle={{
+                    backgroundColor: "var(--bg-surface)",
+                    border: "1px solid var(--hairline)",
+                    borderRadius: "12px",
+                    padding: "7px 10px",
+                    fontSize: "11px",
+                    color: "var(--text-primary)",
+                    fontVariantNumeric: "tabular-nums",
+                  }}
+                  labelStyle={{ color: "var(--text-secondary)", marginBottom: "3px", fontSize: "10px" }}
+                  formatter={(value, name) => [
+                    `${Number(value ?? 0).toLocaleString()} m³/s`,
+                    name === "sylhet" ? "Sylhet" : "Sunamganj",
+                  ]}
+                />
+                <Bar dataKey="sylhet" radius={[3, 3, 0, 0]} isAnimationActive={false}>
+                  {chartData.map((pt) => (
+                    <Cell
+                      key={`syl-${pt.date}`}
+                      fill={pt.sylhet >= surgeThreshold ? SYLHET_COLOR : "var(--text-muted)"}
+                      fillOpacity={pt.sylhet >= surgeThreshold ? 0.95 : 0.32}
+                    />
+                  ))}
+                </Bar>
+                <Bar dataKey="sunamganj" radius={[3, 3, 0, 0]} isAnimationActive={false}>
+                  {chartData.map((pt) => (
+                    <Cell
+                      key={`sun-${pt.date}`}
+                      fill={pt.sunamganj >= surgeThreshold ? SUNAMGANJ_COLOR : "var(--text-muted)"}
+                      fillOpacity={pt.sunamganj >= surgeThreshold ? 0.95 : 0.32}
+                    />
+                  ))}
+                </Bar>
+              </BarChart>
+            </ResponsiveContainer>
+          </div>
+        )}
+
+        {/* Latest values replace the old legend row */}
+        {latest && (
+          <div className="mt-2.5 grid grid-cols-2 gap-3">
+            {(
+              [
+                { label: "Sylhet", value: latest.sylhet, color: SYLHET_COLOR },
+                { label: "Sunamganj", value: latest.sunamganj, color: SUNAMGANJ_COLOR },
+              ] as const
+            ).map((row) => (
+              <div key={row.label} className="min-w-0">
+                <div className="flex items-center justify-between gap-1 text-[11px]">
+                  <span className="inline-flex items-center gap-1.5 text-[var(--text-secondary)]">
+                    <span className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: row.color }} />
+                    {row.label}
+                  </span>
+                  <span className="tabular-nums text-[var(--text-primary)]">
+                    {row.value.toLocaleString()}
+                    <span className="ml-0.5 text-[9px] text-[var(--text-muted)]">m³/s</span>
+                  </span>
+                </div>
+                <div className="mt-1.5 h-[3px] overflow-hidden rounded-full bg-[var(--bg-canvas)]/60">
+                  <div
+                    className="h-full rounded-full"
+                    style={{
+                      width: `${Math.max(4, Math.round((row.value / footerMax) * 100))}%`,
+                      backgroundColor: row.color,
+                    }}
+                  />
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
     </div>
   );
 }

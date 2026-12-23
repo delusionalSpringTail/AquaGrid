@@ -2,6 +2,8 @@
 
 import { useMemo, useState } from "react";
 import {
+  Activity,
+  AlertCircle,
   AlertTriangle,
   ArrowRight,
   CheckCircle2,
@@ -12,12 +14,13 @@ import {
   Phone,
   Radio,
   Route,
-  ShieldAlert,
+  Shield,
   Ship,
   Sparkles,
   Trash2,
   Truck,
   Users,
+  Waves,
   X,
 } from "lucide-react";
 import type { PreferredDispatchMode } from "@/lib/routing";
@@ -46,34 +49,21 @@ export interface DispatchDetailCardProps {
   mutating: boolean;
 }
 
-function priorityDotClass(alert: SosAlert): string {
-  if (alert.status === "RESCUED") return "bg-[#10B981]";
-  if (alert.priority === "CRITICAL") return "bg-[#EF4444]";
-  if (alert.priority === "HIGH") return "bg-[#F59E0B]";
-  return "bg-[#10B981]";
+const PRIORITY_COLOR: Record<PriorityLevel, string> = {
+  CRITICAL: "#EF5350",
+  HIGH: "#F59E0B",
+  MONITOR: "#3DD68C",
+};
+
+function alertColor(alert: SosAlert): string {
+  if (alert.status === "RESCUED") return "#3DD68C";
+  return PRIORITY_COLOR[alert.priority];
 }
 
-function priorityBadgeClasses(priority: PriorityLevel, status: SosAlert["status"]): string {
-  if (status === "RESCUED") {
-    return "border-[#10B981]/30 bg-[#10B981]/10 text-[#10B981]";
-  }
-  if (priority === "CRITICAL") {
-    return "border-[#EF4444]/40 bg-[#EF4444]/15 text-[#EF4444]";
-  }
-  if (priority === "HIGH") {
-    return "border-[#F59E0B]/40 bg-[#F59E0B]/15 text-[#F59E0B]";
-  }
-  return "border-[#10B981]/35 bg-[#10B981]/12 text-[#10B981]";
-}
-
-function statusBadgeClasses(status: SosAlert["status"]): string {
-  if (status === "DISPATCHED") {
-    return "border-[#22D3EE]/35 bg-[#22D3EE]/12 text-[#22D3EE]";
-  }
-  if (status === "RESCUED") {
-    return "border-[#10B981]/35 bg-[#10B981]/12 text-[#10B981]";
-  }
-  return "border-slate-400/20 bg-slate-400/10 text-slate-300";
+function statusWord(alert: SosAlert, isActiveRoute: boolean): string {
+  if (alert.status === "RESCUED") return "Rescued";
+  if (isActiveRoute || alert.status === "DISPATCHED") return "Active";
+  return "Open";
 }
 
 function shortHubName(name: string): string {
@@ -88,31 +78,31 @@ function shortHubName(name: string): string {
     .replace("Sunamganj Town Elevated Shelter", "Sunamganj Shelter");
 }
 
-function AiSourceBadge({ source }: { source: SosAlert["aiSource"] }) {
-  const isGemini = source === "gemini";
+function QueueIcon({ alert }: { alert: SosAlert }) {
+  const color = alertColor(alert);
+  const Icon =
+    alert.status === "RESCUED"
+      ? CheckCircle2
+      : alert.priority === "CRITICAL"
+        ? AlertTriangle
+        : alert.priority === "HIGH"
+          ? AlertCircle
+          : Shield;
   return (
     <span
-      className={`inline-flex items-center gap-1 rounded border px-1.5 py-[1px] text-[9px] font-mono uppercase tracking-wider shrink-0 ${
-        isGemini
-          ? "border-[#22D3EE]/30 bg-[#22D3EE]/10 text-[#22D3EE]"
-          : "border-slate-400/20 bg-slate-400/5 text-slate-400"
-      }`}
+      className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl"
+      style={{ backgroundColor: `${color}26`, color }}
     >
-      {isGemini ? (
-        <Sparkles className="h-2.5 w-2.5" strokeWidth={1.75} />
-      ) : (
-        <Cpu className="h-2.5 w-2.5" strokeWidth={1.75} />
-      )}
-      {isGemini ? "Gemini" : "Rule"}
+      <Icon className="h-[18px] w-[18px]" strokeWidth={1.75} />
     </span>
   );
 }
 
-const FILTER_TABS: { id: FilterTab; label: string; activeClass: string }[] = [
-  { id: "ALL", label: "ALL", activeClass: "border-[#22D3EE] text-[#F1F5F9] bg-[#101A2B]" },
-  { id: "CRITICAL", label: "CRIT", activeClass: "border-[#EF4444] text-[#EF4444] bg-[#EF4444]/10" },
-  { id: "HIGH", label: "HIGH", activeClass: "border-[#F59E0B] text-[#F59E0B] bg-[#F59E0B]/10" },
-  { id: "MONITOR", label: "MON", activeClass: "border-[#10B981] text-[#10B981] bg-[#10B981]/10" },
+const FILTER_TABS: { id: FilterTab; label: string }[] = [
+  { id: "ALL", label: "All" },
+  { id: "CRITICAL", label: "Crit" },
+  { id: "HIGH", label: "High" },
+  { id: "MONITOR", label: "Mon" },
 ];
 
 export default function DispatchPanel({
@@ -143,25 +133,22 @@ export default function DispatchPanel({
 
   return (
     <div className="flex flex-1 min-h-0 flex-col">
-      {/* Compact Header */}
-      <div className="flex items-center justify-between px-3 py-2 border-b border-slate-400/10 shrink-0">
-        <div className="flex items-center gap-1.5 min-w-0">
-          <ShieldAlert className="h-3.5 w-3.5 text-[#EF4444] shrink-0" strokeWidth={1.75} />
-          <span className="text-[10px] font-medium uppercase tracking-[0.12em] text-slate-400 truncate">
-            SOS Queue
-          </span>
-        </div>
-        <div className="inline-flex items-center gap-1 text-[9px] font-mono text-slate-400 tabular-nums shrink-0">
-          <Radio className="h-3 w-3 text-[#10B981]" strokeWidth={1.75} />
-          <span>2s live · {alerts.length}</span>
-        </div>
+      {/* Quiet section header */}
+      <div className="flex items-baseline justify-between px-3.5 pt-3 pb-2 shrink-0">
+        <h2 className="text-[15px] font-normal tracking-tight text-[var(--text-primary)]">
+          SOS Queue
+        </h2>
+        <span className="inline-flex items-center gap-1.5 text-[11px] tabular-nums text-[var(--text-secondary)]">
+          <span className="h-1.5 w-1.5 rounded-full bg-[#3DD68C]" />
+          {alerts.length} live
+        </span>
       </div>
 
-      {/* Priority Filter Tabs */}
+      {/* Filter pills, same language as the navbar */}
       <div
         role="tablist"
         aria-label="Filter alerts by priority"
-        className="grid grid-cols-4 border-b border-slate-400/10 shrink-0"
+        className="flex gap-1.5 px-3 pb-2.5 shrink-0"
       >
         {FILTER_TABS.map((tab) => {
           const active = filter === tab.id;
@@ -172,107 +159,60 @@ export default function DispatchPanel({
               role="tab"
               aria-selected={active}
               onClick={() => setFilter(tab.id)}
-              className={`flex items-center justify-center gap-1 py-1.5 text-[9px] font-mono font-semibold tracking-wider border-b-2 transition-colors ${
+              className={`flex flex-1 items-center justify-center gap-1 rounded-xl px-2 py-1.5 text-[12px] font-medium tabular-nums transition-colors ${
                 active
-                  ? tab.activeClass
-                  : "border-transparent text-slate-500 hover:text-slate-300 hover:bg-[#101A2B]/40"
+                  ? "bg-[var(--accent-solid)] text-[var(--accent-solid-ink)]"
+                  : "bg-[var(--bg-elevated)]/80 text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]"
               }`}
             >
               <span>{tab.label}</span>
-              <span className="tabular-nums opacity-80">{counts[tab.id]}</span>
+              <span className={active ? "opacity-60" : "text-[var(--text-muted)]"}>
+                {counts[tab.id]}
+              </span>
             </button>
           );
         })}
       </div>
 
-      {/* Scrollable Alert List (hairline divide-y, zero box soup) */}
-      <div className="aquagrid-scroll flex-1 min-h-0 overflow-y-auto divide-y divide-slate-400/10">
+      {/* Calm 2-line alert cards; full detail lives in the right drawer */}
+      <div className="aquagrid-scroll flex-1 min-h-0 space-y-2 overflow-y-auto px-3 pb-3">
         {filteredAlerts.length === 0 ? (
-          <div className="px-3 py-6 text-center text-[11px] text-slate-500">
+          <div className="px-3 py-8 text-center text-[12px] text-[var(--text-muted)]">
             No {filter === "ALL" ? "" : filter.toLowerCase() + " "}alerts active.
           </div>
         ) : (
           filteredAlerts.map((alert) => {
             const isSelected = alert._id === selectedAlertId;
             const isActiveRoute = activeDispatch?.alertId === alert._id;
+            const color = alertColor(alert);
 
             return (
               <button
                 key={alert._id}
                 type="button"
                 onClick={() => onSelectAlert(alert)}
-                className={`relative w-full text-left px-3 py-2.5 transition-colors ${
+                className={`flex w-full items-center gap-2.5 rounded-2xl px-3 py-2.5 text-left transition-colors ${
                   isSelected
-                    ? "bg-[#101A2B]"
-                    : "hover:bg-[#101A2B]/55"
+                    ? "bg-[var(--bg-elevated)] ring-1 ring-[var(--accent-solid)]/30"
+                    : "bg-[var(--bg-elevated)]/72 hover:bg-[var(--bg-elevated)]"
                 }`}
               >
-                {isSelected && (
-                  <span
-                    className={`absolute left-0 top-0 bottom-0 w-[2px] ${
-                      alert.status === "RESCUED"
-                        ? "bg-[#10B981]"
-                        : alert.priority === "CRITICAL"
-                          ? "bg-[#EF4444]"
-                          : alert.priority === "HIGH"
-                            ? "bg-[#F59E0B]"
-                            : "bg-[#10B981]"
-                    }`}
-                  />
-                )}
-
-                {/* Row 1: Priority dot + Name + Headcount / Score */}
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-1.5 min-w-0">
-                    <span
-                      className={`h-1.5 w-1.5 rounded-full shrink-0 ${priorityDotClass(alert)}`}
-                    />
-                    <span className="text-[11px] font-medium text-[#F1F5F9] truncate">
-                      {alert.name}
-                    </span>
-                    {isActiveRoute && (
-                      <span
-                        className="h-1.5 w-1.5 rounded-full bg-[#22D3EE] shrink-0"
-                        title="Active dispatch route"
-                      />
-                    )}
-                  </div>
-                  <div className="inline-flex items-center gap-1.5 font-mono text-[10px] text-slate-400 tabular-nums shrink-0">
-                    <span className="inline-flex items-center gap-0.5 text-slate-300">
-                      <Users className="h-2.5 w-2.5 text-slate-500" strokeWidth={1.75} />
-                      {alert.headcount}
-                    </span>
-                    <span className="text-slate-600">·</span>
-                    <span>{alert.urgencyScore}</span>
-                  </div>
-                </div>
-
-                {/* Row 2: Original Bangla/English message snippet */}
-                <p className="mt-1 text-[11px] leading-[1.35] text-slate-200 font-[family-name:var(--font-hind-siliguri)] line-clamp-2">
-                  {alert.message}
-                </p>
-
-                {/* Row 3: Concise English AI summary */}
-                <p className="mt-1 text-[10px] leading-[1.3] text-slate-400 line-clamp-2">
-                  {alert.summary}
-                </p>
-
-                {/* Row 4: Area label + AI source badge + status badge (needs chips live in detail drawer) */}
-                <div className="mt-1.5 flex items-center justify-between gap-2">
-                  <span className="text-[9px] text-slate-500 truncate min-w-0">
+                <QueueIcon alert={alert} />
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate text-[13px] font-medium leading-snug text-[var(--text-primary)]">
+                    {alert.name}
+                  </span>
+                  <span className="block truncate text-[11.5px] leading-snug text-[var(--text-secondary)]">
                     {alert.areaLabel}
                   </span>
-                  <div className="flex items-center gap-1 shrink-0">
-                    <AiSourceBadge source={alert.aiSource} />
-                    <span
-                      className={`rounded border px-1 py-[1px] text-[8px] font-mono font-semibold uppercase tracking-wider ${statusBadgeClasses(
-                        alert.status
-                      )}`}
-                    >
-                      {alert.status}
-                    </span>
-                  </div>
-                </div>
+                </span>
+                <span
+                  className="inline-flex shrink-0 items-center gap-1.5 text-[11.5px]"
+                  style={{ color }}
+                >
+                  <span className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: color }} />
+                  {statusWord(alert, isActiveRoute)}
+                </span>
               </button>
             );
           })
@@ -287,10 +227,105 @@ const MODE_OPTIONS: {
   label: string;
   Icon: typeof Compass;
 }[] = [
-  { id: "AUTO", label: "AUTO", Icon: Compass },
-  { id: "ROAD", label: "ROAD", Icon: Truck },
-  { id: "BOAT", label: "BOAT", Icon: Ship },
+  { id: "AUTO", label: "Auto", Icon: Compass },
+  { id: "ROAD", label: "Road", Icon: Truck },
+  { id: "BOAT", label: "Boat", Icon: Ship },
 ];
+
+/** Thin SVG ring gauge with a dotted radial needle, Image 5 style. */
+function RingGauge({
+  fraction,
+  color,
+  label,
+  value,
+  caption,
+  captionColor,
+}: {
+  fraction: number;
+  color: string;
+  label: string;
+  value: React.ReactNode;
+  caption: string;
+  captionColor: string;
+}) {
+  const size = 66;
+  const stroke = 3.5;
+  const r = (size - stroke) / 2 - 1;
+  const c = 2 * Math.PI * r;
+  const clamped = Math.max(0, Math.min(1, fraction));
+  const angle = -90 + clamped * 360;
+  const rad = (angle * Math.PI) / 180;
+  const cx = size / 2;
+  const cy = size / 2;
+
+  return (
+    <div className="min-w-0">
+      <div className="relative mx-auto" style={{ width: size, height: size }}>
+        <svg width={size} height={size} className="-rotate-90">
+          <circle
+            cx={cx}
+            cy={cy}
+            r={r}
+            fill="none"
+            stroke="var(--hairline)"
+            strokeWidth={stroke}
+          />
+          <circle
+            cx={cx}
+            cy={cy}
+            r={r}
+            fill="none"
+            stroke={color}
+            strokeWidth={stroke}
+            strokeLinecap="round"
+            strokeDasharray={`${clamped * c} ${c}`}
+          />
+        </svg>
+        <svg width={size} height={size} className="absolute inset-0">
+          <line
+            x1={cx}
+            y1={cy}
+            x2={cx + Math.cos(rad) * (r - 4)}
+            y2={cy + Math.sin(rad) * (r - 4)}
+            stroke="var(--text-muted)"
+            strokeWidth={1}
+            strokeDasharray="1.5 2.5"
+          />
+        </svg>
+      </div>
+      <div className="mt-1 text-center text-[11px] text-[var(--text-secondary)]">{label}</div>
+      <div className="mt-1.5 rounded-2xl bg-[var(--bg-elevated)]/70 px-3 py-2">
+        <div className="text-[17px] font-light leading-none tabular-nums text-[var(--text-primary)]">
+          {value}
+        </div>
+        <div className="mt-1 inline-flex items-center gap-1.5 text-[11px]" style={{ color: captionColor }}>
+          <span className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: captionColor }} />
+          {caption}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function MicroStat({
+  Icon,
+  value,
+  label,
+}: {
+  Icon: typeof Users;
+  value: React.ReactNode;
+  label: string;
+}) {
+  return (
+    <div className="min-w-0 rounded-xl bg-[var(--bg-elevated)]/70 px-2.5 py-2">
+      <div className="flex items-center gap-1 text-[13px] font-medium tabular-nums text-[var(--text-primary)]">
+        <Icon className="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]" strokeWidth={1.75} />
+        <span className="truncate">{value}</span>
+      </div>
+      <div className="mt-0.5 truncate text-[10.5px] text-[var(--text-muted)]">{label}</div>
+    </div>
+  );
+}
 
 export function DispatchDetailCard({
   alert,
@@ -312,155 +347,193 @@ export function DispatchDetailCard({
     Boolean(activeDispatch) && activeDispatch?.alertId !== alert._id;
 
   const isBoat = activeDispatch?.vehicleMode === "BOAT";
+  const color = alertColor(alert);
+  const isGemini = alert.aiSource === "gemini";
+  const priorityWord =
+    alert.status === "RESCUED"
+      ? "Rescued"
+      : alert.priority === "CRITICAL"
+        ? "Critical"
+        : alert.priority === "HIGH"
+          ? "High"
+          : "Monitor";
+
+  // Second gauge: real water level once dispatched here, otherwise the
+  // alert's real response stage (no invented percentage shown).
+  const secondGauge =
+    isDispatchedHere && activeDispatch
+      ? {
+          fraction: activeDispatch.floodLevelM / 3.5,
+          color: "#38BDF8",
+          label: "Water level",
+          value: (
+            <>
+              {activeDispatch.floodLevelM.toFixed(1)}
+              <span className="ml-1 text-[11px] text-[var(--text-muted)]">/ 3.5m</span>
+            </>
+          ),
+          caption: activeDispatch.vehicleMode === "BOAT" ? "Boat mode" : "Road mode",
+          captionColor: "#38BDF8",
+        }
+      : {
+          fraction: alert.status === "RESCUED" ? 1 : alert.status === "DISPATCHED" ? 0.55 : 0.08,
+          color: "#3DD68C",
+          label: "Response status",
+          value: statusWord(alert, isDispatchedHere),
+          caption:
+            alert.status === "RESCUED"
+              ? "Rescued"
+              : alert.status === "DISPATCHED"
+                ? "Team dispatched"
+                : "Awaiting dispatch",
+          captionColor: "#3DD68C",
+        };
 
   return (
     <section
       aria-label="Selected alert dispatch panel"
-      className="aquagrid-scroll pointer-events-auto absolute top-3 right-12 z-20 flex w-[276px] max-h-[calc(100%-74px)] flex-col overflow-y-auto rounded-md border border-slate-400/15 bg-[#0A111D]/92 backdrop-blur-sm"
+      className="aquagrid-scroll pointer-events-auto absolute top-3 right-3 z-20 flex w-[316px] max-h-[calc(100vh-84px)] flex-col overflow-y-auto rounded-2xl bg-[var(--bg-surface)]/95 shadow-[0_18px_50px_rgba(0,0,0,0.35),inset_0_0_0_1px_var(--hairline)] backdrop-blur-sm"
     >
-      {/* Header */}
-      <div className="flex items-center justify-between gap-2 border-b border-slate-400/10 px-3 py-2 shrink-0">
-        <div className="flex items-center gap-1.5 min-w-0">
-          <span
-            className={`rounded border px-1.5 py-0.5 text-[9px] font-mono font-semibold uppercase tracking-wider shrink-0 ${priorityBadgeClasses(
-              alert.priority,
-              alert.status
-            )}`}
-          >
-            {alert.status === "RESCUED" ? "RESCUED" : alert.priority}
-          </span>
-          <span className="font-mono text-[10px] text-slate-400 tabular-nums shrink-0">
-            Score {alert.urgencyScore}
-          </span>
-          <AiSourceBadge source={alert.aiSource} />
-        </div>
-        <button
-          type="button"
-          onClick={() => {
-            setConfirmDelete(false);
-            onClose();
-          }}
-          aria-label="Close alert details"
-          className="rounded p-0.5 text-slate-500 hover:bg-[#101A2B] hover:text-slate-200 transition-colors shrink-0"
-        >
-          <X className="h-3.5 w-3.5" strokeWidth={1.75} />
-        </button>
-      </div>
-
-      {/* Alert Body */}
-      <div className="px-3 py-2.5 space-y-2 border-b border-slate-400/10">
+      <div className="space-y-3 p-3.5">
+        {/* Header */}
         <div className="flex items-start justify-between gap-2">
           <div className="min-w-0">
-            <h2 className="text-xs font-semibold text-[#F1F5F9] truncate">
+            <h2 className="truncate text-[16px] font-medium leading-snug tracking-tight text-[var(--text-primary)]">
               {alert.name}
             </h2>
-            <div className="mt-0.5 flex items-center gap-1 text-[10px] text-slate-400">
-              <MapPin className="h-3 w-3 text-[#22D3EE] shrink-0" strokeWidth={1.75} />
+            <div className="mt-0.5 flex items-center gap-1 text-[11.5px] text-[var(--text-secondary)]">
+              <MapPin className="h-3.5 w-3.5 shrink-0 text-[var(--text-muted)]" strokeWidth={1.75} />
               <span className="truncate">{alert.areaLabel}</span>
             </div>
-          </div>
-          <div className="text-right shrink-0">
-            <div className="inline-flex items-center gap-1 font-mono text-[11px] font-semibold text-[#F1F5F9] tabular-nums">
-              <Users className="h-3 w-3 text-slate-400" strokeWidth={1.75} />
-              {alert.headcount}
-            </div>
-            <div className="mt-0.5">
-              <span
-                className={`inline-block rounded border px-1 py-[1px] text-[8px] font-mono font-semibold uppercase tracking-wider ${statusBadgeClasses(
-                  alert.status
-                )}`}
-              >
-                {alert.status}
-              </span>
+            <div className="mt-1.5 inline-flex items-center gap-1.5 text-[11.5px]" style={{ color }}>
+              <span className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: color }} />
+              {priorityWord} · {statusWord(alert, isDispatchedHere)}
             </div>
           </div>
+          <button
+            type="button"
+            onClick={() => {
+              setConfirmDelete(false);
+              onClose();
+            }}
+            aria-label="Close alert details"
+            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-[var(--bg-elevated)] text-[var(--text-secondary)] transition-colors hover:text-[var(--text-primary)]"
+          >
+            <X className="h-4 w-4" strokeWidth={1.75} />
+          </button>
         </div>
 
-        {/* Bangla / English Original Message */}
-        <p className="text-[11px] leading-[1.4] text-[#F1F5F9] font-[family-name:var(--font-hind-siliguri)]">
-          {alert.message}
-        </p>
-
-        {/* AI Summary */}
-        <p className="text-[10px] leading-[1.35] text-slate-400">
-          {alert.summary}
-        </p>
-
-        {/* Needs Chips + Phone/Coords */}
-        <div className="flex flex-wrap items-center gap-1">
-          {alert.needs.map((need) => (
-            <span
-              key={need}
-              className="rounded border border-slate-400/15 bg-[#101A2B]/80 px-1.5 py-[1px] text-[9px] text-slate-300"
-            >
-              {need}
-            </span>
-          ))}
+        {/* Ring gauges */}
+        <div className="grid grid-cols-2 gap-3 px-1">
+          <RingGauge
+            fraction={alert.urgencyScore / 100}
+            color={color}
+            label="Urgency"
+            value={
+              <>
+                {alert.urgencyScore}
+                <span className="ml-1 text-[11px] text-[var(--text-muted)]">/100</span>
+              </>
+            }
+            caption={`${priorityWord} risk`}
+            captionColor={color}
+          />
+          <RingGauge {...secondGauge} />
         </div>
 
-        <div className="flex items-center justify-between gap-2 text-[9px] font-mono text-slate-500 tabular-nums pt-0.5">
-          <span>
-            {alert.location.coordinates[1].toFixed(4)}°N,{" "}
-            {alert.location.coordinates[0].toFixed(4)}°E
-          </span>
-          {alert.phone && (
-            <span className="inline-flex items-center gap-1 text-slate-400 truncate">
-              <Phone className="h-2.5 w-2.5" strokeWidth={1.75} />
-              {alert.phone}
-            </span>
+        {/* Full message + AI summary */}
+        <div className="rounded-2xl bg-[var(--bg-elevated)]/70 p-3">
+          <p className="text-[12.5px] leading-[1.45] text-[var(--text-primary)] font-[family-name:var(--font-hind-siliguri)]">
+            {alert.message}
+          </p>
+          <p className="mt-1.5 text-[11.5px] leading-[1.4] text-[var(--text-secondary)]">
+            {alert.summary}
+          </p>
+          {alert.needs.length > 0 && (
+            <div className="mt-2.5 flex flex-wrap gap-1.5">
+              {alert.needs.map((need) => (
+                <span
+                  key={need}
+                  className="rounded-full bg-[var(--bg-canvas)]/60 px-2.5 py-1 text-[11px] text-[var(--text-secondary)]"
+                >
+                  {need}
+                </span>
+              ))}
+            </div>
           )}
-        </div>
-      </div>
-
-      {/* Dispatch Controls */}
-      <div className="px-3 py-2.5 space-y-2 border-b border-slate-400/10">
-        <div className="flex items-center justify-between">
-          <span className="text-[9px] font-medium uppercase tracking-[0.12em] text-slate-400">
-            Routing Mode
-          </span>
-          <span className="text-[9px] font-mono text-slate-500">
-            A* Flood-Aware
-          </span>
-        </div>
-
-        {/* Mode Toggle: AUTO / ROAD / BOAT */}
-        <div
-          role="group"
-          aria-label="Dispatch vehicle mode"
-          className="grid grid-cols-3 gap-1 rounded bg-[#050A12]/80 p-0.5 border border-slate-400/15"
-        >
-          {MODE_OPTIONS.map(({ id, label, Icon }) => {
-            const active = preferredMode === id;
-            return (
-              <button
-                key={id}
-                type="button"
-                onClick={() => onChangeMode(id)}
-                className={`flex items-center justify-center gap-1 rounded py-1 text-[10px] font-mono font-semibold tracking-wider transition-colors ${
-                  active
-                    ? id === "BOAT"
-                      ? "bg-[#22D3EE]/15 text-[#22D3EE] border border-[#22D3EE]/40"
-                      : id === "ROAD"
-                        ? "bg-[#F59E0B]/15 text-[#F59E0B] border border-[#F59E0B]/40"
-                        : "bg-[#101A2B] text-[#F1F5F9] border border-slate-400/30"
-                    : "border border-transparent text-slate-500 hover:text-slate-300"
-                }`}
-              >
-                <Icon className="h-3 w-3" strokeWidth={1.75} />
-                <span>{label}</span>
-              </button>
-            );
-          })}
+          <div className="mt-2.5 flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-[10px] tabular-nums text-[var(--text-muted)]">
+            <span>
+              {alert.location.coordinates[1].toFixed(4)}°N,{" "}
+              {alert.location.coordinates[0].toFixed(4)}°E
+            </span>
+            {alert.phone && (
+              <span className="inline-flex items-center gap-1">
+                <Phone className="h-3 w-3" strokeWidth={1.75} />
+                {alert.phone}
+              </span>
+            )}
+            <span className="inline-flex items-center gap-1">
+              {isGemini ? (
+                <Sparkles className="h-3 w-3" strokeWidth={1.75} />
+              ) : (
+                <Cpu className="h-3 w-3" strokeWidth={1.75} />
+              )}
+              {isGemini ? "Gemini" : "Rule"}
+            </span>
+          </div>
         </div>
 
-        {/* Primary Glowing Dispatch CTA */}
+        {/* 3-up micro stats: real telemetry or real alert facts */}
+        {isDispatchedHere && activeDispatch ? (
+          <div className="grid grid-cols-3 gap-2">
+            <MicroStat Icon={Route} value={`${activeDispatch.distanceKm.toFixed(1)} km`} label="Distance" />
+            <MicroStat Icon={Clock} value={`${activeDispatch.etaMinutes} min`} label="ETA" />
+            <MicroStat Icon={Waves} value={`${activeDispatch.floodLevelM.toFixed(1)} m`} label="Water" />
+          </div>
+        ) : (
+          <div className="grid grid-cols-3 gap-2">
+            <MicroStat Icon={Users} value={alert.headcount} label="People" />
+            <MicroStat Icon={Activity} value={alert.urgencyScore} label="Score" />
+            <MicroStat Icon={Radio} value={isGemini ? "Gemini" : "Rule"} label="Source" />
+          </div>
+        )}
+
+        {/* Routing mode */}
+        <div>
+          <div className="flex items-baseline justify-between px-0.5">
+            <span className="text-[12px] text-[var(--text-secondary)]">Routing mode</span>
+            <span className="text-[11px] text-[var(--text-muted)]">A* Flood-Aware</span>
+          </div>
+          <div role="group" aria-label="Dispatch vehicle mode" className="mt-2 flex gap-1.5">
+            {MODE_OPTIONS.map(({ id, label, Icon }) => {
+              const active = preferredMode === id;
+              return (
+                <button
+                  key={id}
+                  type="button"
+                  onClick={() => onChangeMode(id)}
+                  className={`flex flex-1 items-center justify-center gap-1.5 rounded-xl px-2 py-2 text-[12px] font-medium transition-colors ${
+                    active
+                      ? "bg-[var(--accent-solid)] text-[var(--accent-solid-ink)]"
+                      : "bg-[var(--bg-elevated)]/80 text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]"
+                  }`}
+                >
+                  <Icon className="h-3.5 w-3.5" strokeWidth={1.75} />
+                  <span>{label}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Actions */}
         <button
           type="button"
           onClick={() => onDispatch(alert._id, preferredMode)}
           disabled={dispatching}
-          className="flex w-full items-center justify-center gap-1.5 rounded border border-[#22D3EE]/60 bg-[#22D3EE]/18 px-3 py-2 text-[11px] font-semibold tracking-wide text-[#F1F5F9] shadow-[0_0_16px_rgba(34,211,238,0.25)] hover:bg-[#22D3EE]/28 hover:border-[#22D3EE] disabled:opacity-55 transition-colors"
+          className="flex h-10 w-full items-center justify-center gap-2 rounded-xl bg-[var(--accent-solid)] text-[13px] font-medium text-[var(--accent-solid-ink)] transition-opacity hover:opacity-90 disabled:opacity-55"
         >
-          <Route className={`h-3.5 w-3.5 text-[#22D3EE] ${dispatching ? "animate-pulse" : ""}`} strokeWidth={1.75} />
+          <Route className={`h-4 w-4 ${dispatching ? "animate-pulse" : ""}`} strokeWidth={1.75} />
           <span>
             {dispatching
               ? "Computing A* Route…"
@@ -470,15 +543,14 @@ export function DispatchDetailCard({
           </span>
         </button>
 
-        {/* Secondary Actions: Mark Rescued + Delete */}
-        <div className="grid grid-cols-2 gap-1.5">
+        <div className="grid grid-cols-2 gap-2">
           <button
             type="button"
             onClick={() => onMarkRescued(alert._id)}
             disabled={mutating || alert.status === "RESCUED"}
-            className="flex items-center justify-center gap-1 rounded border border-[#10B981]/35 bg-[#10B981]/10 px-2 py-1.5 text-[10px] font-medium text-[#10B981] hover:bg-[#10B981]/20 disabled:opacity-40 transition-colors"
+            className="flex items-center justify-center gap-1.5 rounded-xl bg-[#3DD68C]/12 px-2 py-2 text-[12px] font-medium text-[#3DD68C] transition-colors hover:bg-[#3DD68C]/20 disabled:opacity-40"
           >
-            <CheckCircle2 className="h-3 w-3" strokeWidth={1.75} />
+            <CheckCircle2 className="h-3.5 w-3.5" strokeWidth={1.75} />
             <span>{alert.status === "RESCUED" ? "Rescued" : "Mark Rescued"}</span>
           </button>
 
@@ -490,9 +562,9 @@ export function DispatchDetailCard({
                 onDelete(alert._id);
               }}
               disabled={mutating}
-              className="flex items-center justify-center gap-1 rounded border border-[#EF4444] bg-[#EF4444]/20 px-2 py-1.5 text-[10px] font-semibold text-[#EF4444] hover:bg-[#EF4444]/30 disabled:opacity-50 transition-colors"
+              className="flex items-center justify-center gap-1.5 rounded-xl bg-[#EF5350]/20 px-2 py-2 text-[12px] font-semibold text-[#EF5350] transition-colors hover:bg-[#EF5350]/30 disabled:opacity-50"
             >
-              <Trash2 className="h-3 w-3" strokeWidth={1.75} />
+              <Trash2 className="h-3.5 w-3.5" strokeWidth={1.75} />
               <span>Confirm</span>
             </button>
           ) : (
@@ -500,156 +572,114 @@ export function DispatchDetailCard({
               type="button"
               onClick={() => setConfirmDelete(true)}
               disabled={mutating}
-              className="flex items-center justify-center gap-1 rounded border border-[#EF4444]/30 bg-[#EF4444]/8 px-2 py-1.5 text-[10px] font-medium text-[#EF4444] hover:bg-[#EF4444]/16 disabled:opacity-45 transition-colors"
+              className="flex items-center justify-center gap-1.5 rounded-xl bg-[#EF5350]/10 px-2 py-2 text-[12px] font-medium text-[#EF5350] transition-colors hover:bg-[#EF5350]/20 disabled:opacity-45"
             >
-              <Trash2 className="h-3 w-3" strokeWidth={1.75} />
+              <Trash2 className="h-3.5 w-3.5" strokeWidth={1.75} />
               <span>Delete</span>
             </button>
           )}
         </div>
-      </div>
 
-      {/* Active Dispatch Telemetry Card */}
-      {isDispatchedHere && activeDispatch && (
-        <div className="px-3 py-2.5 space-y-2">
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-[9px] font-medium uppercase tracking-[0.12em] text-slate-400">
-              Active Dispatch
-            </span>
-            <span
-              className={`inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[9px] font-mono font-semibold uppercase tracking-wider ${
-                isBoat
-                  ? "border-[#38BDF8]/45 bg-[#38BDF8]/15 text-[#38BDF8]"
-                  : "border-[#F59E0B]/40 bg-[#F59E0B]/12 text-[#F59E0B]"
-              }`}
-            >
-              {isBoat ? (
-                <Ship className="h-2.5 w-2.5" strokeWidth={1.75} />
-              ) : (
-                <Truck className="h-2.5 w-2.5" strokeWidth={1.75} />
-              )}
-              {activeDispatch.vehicleMode}
-            </span>
-          </div>
+        {/* Active dispatch route card */}
+        {isDispatchedHere && activeDispatch && (
+          <div className="space-y-2.5 rounded-2xl bg-[var(--bg-elevated)]/75 p-3">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[12px] text-[var(--text-secondary)]">Active dispatch</span>
+              <span
+                className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-medium"
+                style={{
+                  color: isBoat ? "#38BDF8" : "#F59E0B",
+                  backgroundColor: isBoat ? "#38BDF81f" : "#F59E0B1f",
+                }}
+              >
+                {isBoat ? (
+                  <Ship className="h-3 w-3" strokeWidth={1.75} />
+                ) : (
+                  <Truck className="h-3 w-3" strokeWidth={1.75} />
+                )}
+                {isBoat ? "Boat" : "Road"}
+              </span>
+            </div>
 
-          {/* Boat-mode or Road Reroute Status Banner */}
-          {isBoat ? (
-            (activeDispatch.rerouted || activeDispatch.routeReason) && (
-              <div className="flex items-start gap-1.5 rounded border border-[#38BDF8]/40 bg-[#38BDF8]/12 px-2 py-1.5 text-[10px] text-[#38BDF8]">
-                <Ship className="h-3.5 w-3.5 shrink-0 mt-[1px]" strokeWidth={1.75} />
-                <div className="leading-snug min-w-0">
-                  <div className="font-medium">
-                    {activeDispatch.rerouted && activeDispatch.floodedSegmentsAvoided > 0 ? (
-                      <>
-                        BOAT MODE —{" "}
-                        <span className="font-mono font-semibold tabular-nums">
-                          {activeDispatch.floodedSegmentsAvoided}
-                        </span>{" "}
-                        flooded road{activeDispatch.floodedSegmentsAvoided === 1 ? "" : "s"}{" "}
-                        impassable
-                      </>
-                    ) : (
-                      activeDispatch.routeReason ?? "Surma River boat dispatch active"
-                    )}
-                  </div>
-                  {activeDispatch.rerouted &&
-                    activeDispatch.floodedSegmentsAvoided > 0 &&
-                    activeDispatch.routeReason && (
-                      <div className="text-[9px] text-[#38BDF8]/80 mt-0.5">
-                        {activeDispatch.routeReason}
+            {isBoat
+              ? (activeDispatch.rerouted || activeDispatch.routeReason) && (
+                  <div className="flex items-start gap-2 rounded-xl bg-[#38BDF8]/12 px-2.5 py-2 text-[11.5px] leading-snug text-[#38BDF8]">
+                    <Ship className="mt-[1px] h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
+                    <div className="min-w-0">
+                      <div className="font-medium">
+                        {activeDispatch.rerouted && activeDispatch.floodedSegmentsAvoided > 0 ? (
+                          <>
+                            Boat mode —{" "}
+                            <span className="tabular-nums">
+                              {activeDispatch.floodedSegmentsAvoided}
+                            </span>{" "}
+                            flooded road{activeDispatch.floodedSegmentsAvoided === 1 ? "" : "s"}{" "}
+                            impassable
+                          </>
+                        ) : (
+                          activeDispatch.routeReason ?? "Surma River boat dispatch active"
+                        )}
                       </div>
-                    )}
-                </div>
-              </div>
-            )
-          ) : (
-            activeDispatch.rerouted && (
-              <div className="flex items-start gap-1.5 rounded border border-[#F59E0B]/40 bg-[#F59E0B]/12 px-2 py-1.5 text-[10px] text-[#F59E0B]">
-                <AlertTriangle className="h-3.5 w-3.5 shrink-0 mt-[1px]" strokeWidth={1.75} />
-                <span className="leading-snug font-medium">
-                  {activeDispatch.routeReason ?? (
-                    <>
-                      REROUTED — Avoided{" "}
-                      <span className="font-mono font-semibold tabular-nums">
-                        {activeDispatch.floodedSegmentsAvoided}
-                      </span>{" "}
-                      flooded road{activeDispatch.floodedSegmentsAvoided === 1 ? "" : "s"}
-                    </>
-                  )}
-                </span>
-              </div>
-            )
-          )}
+                      {activeDispatch.rerouted &&
+                        activeDispatch.floodedSegmentsAvoided > 0 &&
+                        activeDispatch.routeReason && (
+                          <div className="mt-0.5 text-[10.5px] opacity-80">
+                            {activeDispatch.routeReason}
+                          </div>
+                        )}
+                    </div>
+                  </div>
+                )
+              : activeDispatch.rerouted && (
+                  <div className="flex items-start gap-2 rounded-xl bg-[#F59E0B]/12 px-2.5 py-2 text-[11.5px] leading-snug text-[#F59E0B]">
+                    <AlertTriangle className="mt-[1px] h-3.5 w-3.5 shrink-0" strokeWidth={1.75} />
+                    <span className="font-medium">
+                      {activeDispatch.routeReason ?? (
+                        <>
+                          Rerouted — avoided{" "}
+                          <span className="tabular-nums">
+                            {activeDispatch.floodedSegmentsAvoided}
+                          </span>{" "}
+                          flooded road{activeDispatch.floodedSegmentsAvoided === 1 ? "" : "s"}
+                        </>
+                      )}
+                    </span>
+                  </div>
+                )}
 
-          {/* Depot -> Alert -> Shelter Chain */}
-          <div className="rounded border border-slate-400/12 bg-[#050A12]/65 px-2 py-1.5 space-y-1 text-[10px]">
-            <div className="flex items-center gap-1.5 text-slate-200 min-w-0">
-              <span className="h-2 w-2 rounded-full border-[1.5px] border-[#10B981] bg-[#050A12] shrink-0" />
-              <span className="truncate font-medium">
-                {shortHubName(activeDispatch.depotName)}
-              </span>
-            </div>
-            <div className="flex items-center gap-1.5 pl-0.5 text-slate-400 min-w-0">
-              <ArrowRight className="h-2.5 w-2.5 text-[#22D3EE] shrink-0" strokeWidth={1.75} />
-              <span className="truncate">SOS: {alert.areaLabel}</span>
-            </div>
-            <div className="flex items-center gap-1.5 pl-0.5 text-[#10B981] min-w-0">
-              <ArrowRight className="h-2.5 w-2.5 text-[#10B981] shrink-0" strokeWidth={1.75} />
-              <span className="truncate font-medium">
-                {shortHubName(activeDispatch.shelterName)}
-              </span>
-            </div>
-          </div>
-
-          {/* Numeric Telemetry: Distance + ETA + Flood Ref */}
-          <div className="grid grid-cols-3 divide-x divide-slate-400/12 rounded border border-slate-400/12 bg-[#101A2B]/65">
-            <div className="px-2 py-1.5">
-              <div className="text-[8px] uppercase tracking-[0.1em] text-slate-500">
-                Dist
+            {/* Depot -> Alert -> Shelter flow */}
+            <div className="space-y-1.5 text-[12px]">
+              <div className="flex items-center gap-2 text-[var(--text-primary)]">
+                <span className="h-2 w-2 shrink-0 rounded-full border-2 border-[#3DD68C]" />
+                <span className="truncate font-medium">{shortHubName(activeDispatch.depotName)}</span>
               </div>
-              <div className="font-mono text-xs font-semibold text-[#F1F5F9] tabular-nums">
-                {activeDispatch.distanceKm.toFixed(1)}
-                <span className="ml-0.5 text-[9px] font-normal text-slate-400">km</span>
+              <div className="flex items-center gap-2 pl-0.5 text-[var(--text-secondary)]">
+                <ArrowRight className="h-3 w-3 shrink-0 text-[#38BDF8]" strokeWidth={1.75} />
+                <span className="truncate">SOS: {alert.areaLabel}</span>
               </div>
-            </div>
-            <div className="px-2 py-1.5">
-              <div className="flex items-center gap-0.5 text-[8px] uppercase tracking-[0.1em] text-slate-500">
-                <Clock className="h-2.5 w-2.5" strokeWidth={1.75} />
-                ETA
-              </div>
-              <div className="font-mono text-xs font-semibold text-[#22D3EE] tabular-nums">
-                {activeDispatch.etaMinutes}
-                <span className="ml-0.5 text-[9px] font-normal text-slate-400">min</span>
-              </div>
-            </div>
-            <div className="px-2 py-1.5">
-              <div className="text-[8px] uppercase tracking-[0.1em] text-slate-500">
-                Water
-              </div>
-              <div className="font-mono text-xs font-semibold text-slate-200 tabular-nums">
-                {activeDispatch.floodLevelM.toFixed(1)}
-                <span className="ml-0.5 text-[9px] font-normal text-slate-400">m</span>
+              <div className="flex items-center gap-2 pl-0.5 text-[#3DD68C]">
+                <ArrowRight className="h-3 w-3 shrink-0" strokeWidth={1.75} />
+                <span className="truncate font-medium">{shortHubName(activeDispatch.shelterName)}</span>
               </div>
             </div>
           </div>
-        </div>
-      )}
+        )}
 
-      {/* Subtle shortcut if another alert currently owns the active route */}
-      {hasOtherActiveDispatch && activeDispatch && onJumpToActiveDispatch && (
-        <div className="px-3 py-2">
+        {/* Shortcut if another alert owns the active route */}
+        {hasOtherActiveDispatch && activeDispatch && onJumpToActiveDispatch && (
           <button
             type="button"
             onClick={() => onJumpToActiveDispatch(activeDispatch.alertId)}
-            className="flex w-full items-center justify-between gap-2 rounded border border-[#22D3EE]/25 bg-[#22D3EE]/8 px-2 py-1.5 text-[10px] text-slate-300 hover:border-[#22D3EE]/45 hover:text-[#F1F5F9] transition-colors"
+            className="flex w-full items-center justify-between gap-2 rounded-xl bg-[#38BDF8]/10 px-3 py-2 text-[11.5px] text-[var(--text-secondary)] transition-colors hover:text-[var(--text-primary)]"
           >
-            <span className="truncate font-mono">
-              Active {activeDispatch.vehicleMode} · {activeDispatch.etaMinutes}m ETA
+            <span className="truncate tabular-nums">
+              Active {activeDispatch.vehicleMode === "BOAT" ? "Boat" : "Road"} ·{" "}
+              {activeDispatch.etaMinutes}m ETA
             </span>
-            <ArrowRight className="h-3 w-3 text-[#22D3EE] shrink-0" strokeWidth={1.75} />
+            <ArrowRight className="h-3.5 w-3.5 shrink-0 text-[#38BDF8]" strokeWidth={1.75} />
           </button>
-        </div>
-      )}
+        )}
+      </div>
     </section>
   );
 }

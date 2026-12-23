@@ -552,13 +552,13 @@ export default function DashboardPage() {
           selectedAlertId={selectedAlertId}
           onSelectAlert={handleSelectAlert}
           activeDispatch={activeDispatch}
-          legendOffsetPx={railOpen ? 292 : 12}
+          legendOffsetPx={railOpen ? 304 : 12}
         />
 
         {/* Quiet floating status HUD — live counts relocated from the navbar */}
         <div
           className="pointer-events-none absolute top-3 z-20 flex items-center gap-3.5 rounded-full bg-[var(--bg-surface)]/92 px-4 py-2 text-[12px] text-[var(--text-secondary)] shadow-[inset_0_0_0_1px_var(--hairline)] backdrop-blur-sm transition-all duration-200"
-          style={{ left: railOpen ? 296 : 16 }}
+          style={{ left: railOpen ? 324 : 16 }}
           aria-label="Live status"
         >
           <span className="flex items-center gap-1.5">
@@ -594,13 +594,13 @@ export default function DashboardPage() {
           </span>
         </div>
 
-        {/* Collapsible slim left rail (w-[280px]) */}
+        {/* Collapsible slim left rail (w-[292px]) */}
         <aside
           className={`absolute top-0 left-0 z-20 flex h-full transition-transform duration-200 ${
-            railOpen ? "translate-x-0" : "-translate-x-[280px]"
+            railOpen ? "translate-x-0" : "-translate-x-[292px]"
           }`}
         >
-          <div className="flex h-full w-[280px] flex-col bg-[var(--bg-surface)]/92 shadow-[inset_-1px_0_0_var(--hairline)] backdrop-blur-sm">
+          <div className="flex h-full w-[292px] flex-col bg-[var(--bg-surface)]/92 shadow-[inset_-1px_0_0_var(--hairline)] backdrop-blur-sm">
             {/* River Discharge Chart */}
             <div className="shrink-0 shadow-[inset_0_-1px_0_var(--hairline)]">
               <RiverChart
@@ -669,7 +669,7 @@ export default function DashboardPage() {
         {/* Compact floating bottom Flood Water Level Slider bar */}
         <div
           className={`pointer-events-none absolute bottom-3 z-20 flex flex-col items-center gap-1.5 transition-all duration-200 ${
-            railOpen ? "left-[296px] right-4" : "left-4 right-4"
+            railOpen ? "left-[308px] right-4" : "left-4 right-4"
           }`}
         >
           {waterChangedForDispatch && activeDispatch && (

@@ -995,8 +995,8 @@ export default function CommandMap({
     <div className="relative h-full w-full overflow-hidden bg-[var(--bg-canvas)]">
       <div ref={containerRef} className="h-full w-full" />
 
-      {/* Zoom / compass — matte squares matching the navbar cluster */}
-      <div className="absolute right-3 top-3 z-20 flex flex-col gap-1.5">
+      {/* Zoom / compass — docked bottom-right so the right drawer never covers it */}
+      <div className="absolute right-4 bottom-6 z-20 flex flex-col gap-1.5">
         <button
           type="button"
           aria-label="Zoom in"
