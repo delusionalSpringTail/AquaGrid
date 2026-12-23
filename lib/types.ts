@@ -44,6 +44,7 @@ export interface RescueDispatch {
   floodLevelM: number;
   rerouted: boolean;
   floodedSegmentsAvoided: number;
+  routeReason?: string;
   distanceKm: number;
   etaMinutes: number;
   inboundRoute: [number, number][]; // depot -> SOS

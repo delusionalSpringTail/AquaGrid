@@ -95,17 +95,101 @@ interface HoverInfo {
   accent: string;
 }
 
-function interpolateAlongPath(path: [number, number][], t: number): [number, number] | null {
-  if (path.length === 0) return null;
-  if (path.length === 1) return path[0];
-  const clamped = Math.max(0, Math.min(1, t));
-  const scaled = clamped * (path.length - 1);
-  const idx = Math.floor(scaled);
-  const nextIdx = Math.min(idx + 1, path.length - 1);
-  const frac = scaled - idx;
-  const [lng0, lat0] = path[idx];
-  const [lng1, lat1] = path[nextIdx];
-  return [lng0 + (lng1 - lng0) * frac, lat0 + (lat1 - lat0) * frac];
+interface PathMetrics {
+  points: [number, number][];
+  cumDist: number[];
+  totalDist: number;
+}
+
+type RouteCoord = [number, number] | [number, number, number];
+
+function sanitizeRouteCoords(coords: [number, number][]): [number, number][] {
+  const cleaned: [number, number][] = [];
+  for (const pt of coords) {
+    if (!pt || !Number.isFinite(pt[0]) || !Number.isFinite(pt[1])) continue;
+    const prev = cleaned[cleaned.length - 1];
+    if (
+      !prev ||
+      Math.abs(prev[0] - pt[0]) > 1e-6 ||
+      Math.abs(prev[1] - pt[1]) > 1e-6
+    ) {
+      cleaned.push([pt[0], pt[1]]);
+    }
+  }
+  return cleaned;
+}
+
+function liftPath(coords: [number, number][], elevationM: number): [number, number, number][] {
+  return coords.map(([lng, lat]) => [lng, lat, elevationM]);
+}
+
+function buildDashedSegments(
+  coords: [number, number][],
+  elevationM: number
+): [number, number, number][][] {
+  const metrics = buildPathMetrics(coords);
+  if (metrics.points.length < 2 || metrics.totalDist <= 1e-6) return [];
+
+  // Keep dashes clearly visible on both long corridor hops and short urban approaches
+  const period = Math.max(
+    Math.min(metrics.totalDist / 10, 0.022),
+    Math.min(metrics.totalDist / 4, 0.0025)
+  );
+  const dashLen = period * 0.6;
+  const gapLen = period * 0.4;
+
+  const segments: [number, number, number][][] = [];
+  let cursor = 0;
+  while (cursor < metrics.totalDist) {
+    const end = Math.min(cursor + dashLen, metrics.totalDist);
+    const p0 = interpolateAlongMetrics(metrics, cursor / metrics.totalDist);
+    const p1 = interpolateAlongMetrics(metrics, end / metrics.totalDist);
+    if (p0 && p1 && Math.hypot(p1[0] - p0[0], p1[1] - p0[1]) > 1e-6) {
+      segments.push([
+        [p0[0], p0[1], elevationM],
+        [p1[0], p1[1], elevationM],
+      ]);
+    }
+    cursor += dashLen + gapLen;
+  }
+  return segments;
+}
+
+function floodStageElevationM(stage: FloodStage, floodLevelM: number): number {
+  const excess = Math.max(0, floodLevelM - stage.thresholdM);
+  return Math.min(stage.maxHeightM, 0.2 + excess * 0.65) * 55;
+}
+
+function buildPathMetrics(path: [number, number][]): PathMetrics {
+  const cumDist: number[] = [0];
+  let total = 0;
+  for (let i = 1; i < path.length; i += 1) {
+    const dx = path[i][0] - path[i - 1][0];
+    const dy = path[i][1] - path[i - 1][1];
+    total += Math.hypot(dx, dy);
+    cumDist.push(total);
+  }
+  return { points: path, cumDist, totalDist: total };
+}
+
+function interpolateAlongMetrics(
+  metrics: PathMetrics | null,
+  t: number
+): [number, number] | null {
+  if (!metrics || metrics.points.length === 0) return null;
+  if (metrics.points.length === 1 || metrics.totalDist <= 1e-9) return metrics.points[0];
+  const target = Math.max(0, Math.min(1, t)) * metrics.totalDist;
+  const { points, cumDist } = metrics;
+  for (let i = 1; i < cumDist.length; i += 1) {
+    if (target <= cumDist[i]) {
+      const segLen = cumDist[i] - cumDist[i - 1];
+      const frac = segLen > 1e-9 ? (target - cumDist[i - 1]) / segLen : 0;
+      const [lng0, lat0] = points[i - 1];
+      const [lng1, lat1] = points[i];
+      return [lng0 + (lng1 - lng0) * frac, lat0 + (lat1 - lat0) * frac];
+    }
+  }
+  return points[points.length - 1];
 }
 
 function alertColor(alert: SosAlert, isSelected: boolean): [number, number, number, number] {
@@ -121,11 +205,11 @@ function alertColor(alert: SosAlert, isSelected: boolean): [number, number, numb
 function shortHubLabel(name: string, kind: "depot" | "hospital" | "shelter"): string {
   if (name.includes("Osmani")) return "OSMANI MED";
   if (name.includes("MC College")) return "MC COLLEGE";
-  if (name.includes("Railway")) return "SYLHET DEPOT";
-  if (name.includes("Chhatak River")) return "CHHATAK DEPOT";
-  if (name.includes("Chhatak High")) return "CHHATAK SHLTR";
-  if (name.includes("Sunamganj Sadar")) return "SUNAMGANJ DEPOT";
-  if (name.includes("Sunamganj Town")) return "SUNAMGANJ SHLTR";
+  if (name.includes("Railway")) return "SYLHET DPT";
+  if (name.includes("Chhatak River")) return "CHHATAK DPT";
+  if (name.includes("Chhatak High")) return "CHHATAK SHL";
+  if (name.includes("Sunamganj Sadar")) return "SUNAMGANJ DPT";
+  if (name.includes("Sunamganj Town")) return "SUNAMGANJ SHL";
   return `${kind.toUpperCase()}`;
 }
 
@@ -146,6 +230,7 @@ export default function CommandMap({
   const onSelectAlertRef = useRef(onSelectAlert);
   const [hoverInfo, setHoverInfo] = useState<HoverInfo | null>(null);
   const [animProgress, setAnimProgress] = useState(0);
+  const [currentZoom, setCurrentZoom] = useState(CORRIDOR_ZOOM);
   const hasMountedPresetRef = useRef(false);
 
   useEffect(() => {
@@ -207,37 +292,47 @@ export default function CommandMap({
     return out;
   }, [hubMarkers]);
 
-  // Animate moving rescue dot ONLY when an active dispatch exists
+  // Precompute combined active dispatch polyline metrics for constant-speed animation
+  const activeRouteMetrics = useMemo<PathMetrics | null>(() => {
+    if (!activeDispatch) return null;
+    const inbound = sanitizeRouteCoords(activeDispatch.inboundRoute);
+    const outbound = sanitizeRouteCoords(activeDispatch.outboundRoute);
+    const combined: [number, number][] = [...inbound, ...outbound.slice(1)];
+    return buildPathMetrics(sanitizeRouteCoords(combined));
+  }, [activeDispatch]);
+
+  // Animate moving rescue dot ONLY when an active dispatch exists (~18fps cap for Intel HD 620)
   useEffect(() => {
-    if (!activeDispatch) {
+    if (!activeDispatch || !activeRouteMetrics) {
       setAnimProgress(0);
       return;
     }
     let rafId = 0;
     const start = performance.now();
-    const durationMs = 6000;
+    let lastUpdate = 0;
+    const durationMs = 7500;
+    const frameIntervalMs = 55; // ~18fps
 
     const tick = (now: number) => {
-      const progress = ((now - start) % durationMs) / durationMs;
-      setAnimProgress(progress);
+      if (now - lastUpdate >= frameIntervalMs) {
+        lastUpdate = now;
+        const progress = ((now - start) % durationMs) / durationMs;
+        setAnimProgress(progress);
+      }
       rafId = requestAnimationFrame(tick);
     };
     rafId = requestAnimationFrame(tick);
 
     return () => cancelAnimationFrame(rafId);
-  }, [activeDispatch]);
+  }, [activeDispatch, activeRouteMetrics]);
 
   // Build active dispatch moving marker position
   const activeUnitPoint = useMemo(() => {
-    if (!activeDispatch) return [];
-    const combined = [
-      ...activeDispatch.inboundRoute,
-      ...activeDispatch.outboundRoute.slice(1),
-    ];
-    const pos = interpolateAlongPath(combined, animProgress);
+    if (!activeDispatch || !activeRouteMetrics) return [];
+    const pos = interpolateAlongMetrics(activeRouteMetrics, animProgress);
     if (!pos) return [];
     return [{ position: pos, mode: activeDispatch.vehicleMode }];
-  }, [activeDispatch, animProgress]);
+  }, [activeDispatch, activeRouteMetrics, animProgress]);
 
   // Initialize MapLibre + deck.gl overlay once
   useEffect(() => {
@@ -268,6 +363,12 @@ export default function CommandMap({
     map.addControl(new maplibregl.NavigationControl({ visualizePitch: true }), "top-right");
     map.addControl(overlay);
 
+    const handleZoom = () => {
+      setCurrentZoom(map.getZoom());
+    };
+    map.on("zoom", handleZoom);
+    map.on("zoomend", handleZoom);
+
     mapRef.current = map;
     overlayRef.current = overlay;
 
@@ -278,6 +379,8 @@ export default function CommandMap({
 
     return () => {
       resizeObserver.disconnect();
+      map.off("zoom", handleZoom);
+      map.off("zoomend", handleZoom);
       setHoverInfo(null);
       try {
         map.removeControl(overlay);
@@ -305,16 +408,13 @@ export default function CommandMap({
       stroked: true,
       lineWidthMinPixels: 1,
       getPolygon: (d) => d.coordinates,
-      getElevation: (d) => {
-        const excess = Math.max(0, floodLevelM - d.thresholdM);
-        return Math.min(d.maxHeightM, 0.25 + excess * 0.9) * 140;
-      },
+      getElevation: (d) => floodStageElevationM(d, floodLevelM),
       getFillColor: (d) => {
         const intensity = Math.min(1, (floodLevelM - d.thresholdM) / 1.4);
-        const alpha = Math.round(48 + intensity * 62);
+        const alpha = Math.round(28 + intensity * 44);
         return [14, 148, 214, alpha];
       },
-      getLineColor: [34, 211, 238, 130],
+      getLineColor: [34, 211, 238, 105],
       updateTriggers: {
         getElevation: [floodLevelM],
         getFillColor: [floodLevelM],
@@ -327,19 +427,23 @@ export default function CommandMap({
       data: edgeSegments,
       widthUnits: "pixels",
       widthMinPixels: 1.5,
+      parameters: { depthCompare: "always" },
       getPath: (d) => d.path,
       getWidth: (d) => {
-        if (d.mode === "water") return 1.5;
-        return floodLevelM >= d.floodThresholdM ? 3 : 2;
+        if (d.mode === "water") return 1.6;
+        if (floodLevelM >= d.floodThresholdM) {
+          return floodLevelM - d.floodThresholdM >= 0.4 ? 4.2 : 3.4;
+        }
+        return 1.8;
       },
       getColor: (d) => {
-        if (d.mode === "water") return [34, 211, 238, 95];
+        if (d.mode === "water") return [34, 211, 238, 110];
         if (floodLevelM >= d.floodThresholdM) {
           return floodLevelM - d.floodThresholdM >= 0.4
-            ? [239, 68, 68, 215]
-            : [245, 158, 11, 210];
+            ? [239, 68, 68, 240]
+            : [245, 158, 11, 235];
         }
-        return [100, 140, 170, 125];
+        return [148, 163, 184, 120];
       },
       updateTriggers: {
         getColor: [floodLevelM],
@@ -353,16 +457,22 @@ export default function CommandMap({
       data: hubMarkers,
       pickable: true,
       radiusUnits: "pixels",
+      parameters: { depthCompare: "always" },
       getPosition: (d) => d.coordinates,
-      getRadius: (d) => (d.kind === "depot" ? 6.5 : 5.5),
+      getRadius: (d) => (d.kind === "depot" ? 6.5 : 5),
       getFillColor: (d) => {
-        if (d.kind === "depot") return [16, 185, 129, 240];
+        // Hollow emerald ring for depots so they stand apart from SOS pillars
+        if (d.kind === "depot") return [5, 10, 18, 245];
         if (d.kind === "hospital") return [224, 242, 254, 245];
         return [34, 211, 238, 225];
       },
-      getLineColor: [5, 10, 18, 240],
+      getLineColor: (d) => {
+        if (d.kind === "depot") return [16, 185, 129, 255];
+        return [5, 10, 18, 240];
+      },
       stroked: true,
-      lineWidthMinPixels: 1.5,
+      getLineWidth: (d) => (d.kind === "depot" ? 2.5 : 1.5),
+      lineWidthUnits: "pixels",
       onHover: (info) => {
         if (info.object) {
           const obj = info.object as HubMarker;
@@ -382,15 +492,16 @@ export default function CommandMap({
     const labelsLayer = new TextLayer<HubMarker>({
       id: "corridor-labels",
       data: labelMarkers,
+      visible: currentZoom >= 10.3,
       getPosition: (d) => d.coordinates,
       getText: (d) => d.shortLabel,
-      getSize: 10,
-      getColor: [203, 213, 225, 225],
-      getPixelOffset: [0, -14],
+      getSize: 9.5,
+      getColor: [203, 213, 225, 230],
+      getPixelOffset: [0, 13],
       getTextAnchor: "middle",
-      getAlignmentBaseline: "bottom",
+      getAlignmentBaseline: "top",
       background: true,
-      getBackgroundColor: [5, 10, 18, 175],
+      getBackgroundColor: [5, 10, 18, 195],
       backgroundPadding: [3, 1, 3, 1],
       fontFamily: "Inter, system-ui, sans-serif",
       fontWeight: 600,
@@ -448,40 +559,163 @@ export default function CommandMap({
       },
     });
 
-    const dispatchRoutes = activeDispatch
-      ? [
-          { path: activeDispatch.inboundRoute, kind: "inbound" as const },
-          { path: activeDispatch.outboundRoute, kind: "outbound" as const },
-        ]
+    // Flat constant elevation slightly above the active flood slab (no slope / zero peaks)
+    const maxFloodElevationM = activeFloodStages.reduce(
+      (max, stage) => Math.max(max, floodStageElevationM(stage, floodLevelM)),
+      0
+    );
+    const routeElevationM = activeFloodStages.length > 0 ? maxFloodElevationM + 14 : 6;
+
+    const cleanInbound = activeDispatch
+      ? sanitizeRouteCoords(activeDispatch.inboundRoute)
       : [];
+    const cleanOutbound = activeDispatch
+      ? sanitizeRouteCoords(activeDispatch.outboundRoute)
+      : [];
+    const isBoatMode = activeDispatch?.vehicleMode === "BOAT";
+
+    const solidDispatchRoutes: {
+      path: RouteCoord[];
+      kind: "inbound" | "outbound";
+    }[] = [];
+    if (cleanOutbound.length >= 2) {
+      solidDispatchRoutes.push({
+        path: liftPath(cleanOutbound, routeElevationM),
+        kind: "outbound",
+      });
+    }
+    if (cleanInbound.length >= 2 && !isBoatMode) {
+      solidDispatchRoutes.push({
+        path: liftPath(cleanInbound, routeElevationM),
+        kind: "inbound",
+      });
+    }
+
+    const boatChannelRoutes: { path: RouteCoord[]; kind: "inbound" }[] =
+      isBoatMode && cleanInbound.length >= 2
+        ? [{ path: liftPath(cleanInbound, routeElevationM), kind: "inbound" }]
+        : [];
+
+    const boatDashRoutes: { path: RouteCoord[]; kind: "inbound" }[] =
+      isBoatMode && cleanInbound.length >= 2
+        ? buildDashedSegments(cleanInbound, routeElevationM).map((seg) => ({
+            path: seg,
+            kind: "inbound" as const,
+          }))
+        : [];
+
+    const glowRoutes: { path: RouteCoord[]; kind: "inbound" | "outbound" }[] = [
+      ...solidDispatchRoutes,
+      ...boatChannelRoutes,
+    ];
+
+    // ROAD: solid amber (#F59E0B) | BOAT: bright sky-blue (#38BDF8) dashed over wider water-channel halo
+    const inboundGlowColor: [number, number, number, number] = isBoatMode
+      ? [14, 165, 233, 95]
+      : [245, 158, 11, 80];
+
+    const dispatchRouteGlowLayer = new PathLayer<{
+      path: RouteCoord[];
+      kind: "inbound" | "outbound";
+    }>({
+      id: "active-dispatch-route-glow",
+      data: glowRoutes,
+      visible: glowRoutes.length > 0,
+      widthUnits: "pixels",
+      widthMinPixels: isBoatMode ? 11 : 9,
+      billboard: true,
+      miterLimit: 2,
+      capRounded: true,
+      jointRounded: true,
+      parameters: { depthCompare: "always" },
+      getPath: (d) => d.path,
+      getWidth: (d) => (d.kind === "inbound" && isBoatMode ? 11 : 9),
+      getColor: (d) => (d.kind === "inbound" ? inboundGlowColor : [16, 185, 129, 75]),
+      updateTriggers: {
+        getColor: [activeDispatch?.vehicleMode],
+        getWidth: [activeDispatch?.vehicleMode],
+      },
+      pickable: false,
+    });
 
     const dispatchRouteLayer = new PathLayer<{
-      path: [number, number][];
+      path: RouteCoord[];
       kind: "inbound" | "outbound";
     }>({
       id: "active-dispatch-route",
-      data: dispatchRoutes,
-      visible: dispatchRoutes.length > 0,
+      data: solidDispatchRoutes,
+      visible: solidDispatchRoutes.length > 0,
       widthUnits: "pixels",
-      widthMinPixels: 3.5,
+      widthMinPixels: 3.8,
+      billboard: true,
+      miterLimit: 2,
+      capRounded: true,
+      jointRounded: true,
+      parameters: { depthCompare: "always" },
       getPath: (d) => d.path,
       getColor: (d) =>
-        d.kind === "inbound" ? [34, 211, 238, 240] : [16, 185, 129, 240],
+        d.kind === "inbound" ? [245, 158, 11, 255] : [16, 185, 129, 250],
+      updateTriggers: {
+        getColor: [activeDispatch?.vehicleMode],
+      },
+      pickable: false,
+    });
+
+    const boatDashLayer = new PathLayer<{
+      path: RouteCoord[];
+      kind: "inbound";
+    }>({
+      id: "active-dispatch-boat-dash",
+      data: boatDashRoutes,
+      visible: boatDashRoutes.length > 0,
+      widthUnits: "pixels",
+      widthMinPixels: 4.5,
+      billboard: true,
+      capRounded: true,
+      parameters: { depthCompare: "always" },
+      getPath: (d) => d.path,
+      getColor: [56, 189, 248, 255],
+      pickable: false,
+    });
+
+    const liftedUnitPoint = activeUnitPoint.map((pt) => ({
+      ...pt,
+      position: [pt.position[0], pt.position[1], routeElevationM] as [
+        number,
+        number,
+        number,
+      ],
+    }));
+
+    const dispatchUnitHaloLayer = new ScatterplotLayer<{
+      position: [number, number, number];
+      mode: "ROAD" | "BOAT";
+    }>({
+      id: "active-dispatch-unit-halo",
+      data: liftedUnitPoint,
+      visible: liftedUnitPoint.length > 0,
+      radiusUnits: "pixels",
+      parameters: { depthCompare: "always" },
+      getPosition: (d) => d.position,
+      getRadius: 12,
+      getFillColor: (d) =>
+        d.mode === "BOAT" ? [56, 189, 248, 85] : [245, 158, 11, 70],
       pickable: false,
     });
 
     const dispatchUnitLayer = new ScatterplotLayer<{
-      position: [number, number];
+      position: [number, number, number];
       mode: "ROAD" | "BOAT";
     }>({
       id: "active-dispatch-unit",
-      data: activeUnitPoint,
-      visible: activeUnitPoint.length > 0,
+      data: liftedUnitPoint,
+      visible: liftedUnitPoint.length > 0,
       radiusUnits: "pixels",
+      parameters: { depthCompare: "always" },
       getPosition: (d) => d.position,
-      getRadius: 7,
+      getRadius: 6,
       getFillColor: (d) =>
-        d.mode === "BOAT" ? [34, 211, 238, 255] : [245, 158, 11, 255],
+        d.mode === "BOAT" ? [56, 189, 248, 255] : [245, 158, 11, 255],
       getLineColor: [241, 245, 249, 255],
       stroked: true,
       lineWidthMinPixels: 2,
@@ -491,10 +725,13 @@ export default function CommandMap({
     return [
       floodLayer,
       roadsLayer,
+      dispatchRouteGlowLayer,
       dispatchRouteLayer,
+      boatDashLayer,
       hubsLayer,
       sosColumnsLayer,
       labelsLayer,
+      dispatchUnitHaloLayer,
       dispatchUnitLayer,
     ];
   }, [
@@ -506,6 +743,7 @@ export default function CommandMap({
     selectedAlertId,
     activeDispatch,
     activeUnitPoint,
+    currentZoom,
   ]);
 
   useEffect(() => {
@@ -591,7 +829,11 @@ export default function CommandMap({
             <span>High SOS</span>
           </div>
           <div className="flex items-center gap-1.5">
-            <span className="h-2 w-2 rounded-full bg-[#10B981]" />
+            <span className="h-2.5 w-1.5 rounded-[1px] bg-[#10B981]" />
+            <span>Monitor SOS</span>
+          </div>
+          <div className="flex items-center gap-1.5">
+            <span className="h-2.5 w-2.5 rounded-full border-[1.75px] border-[#10B981] bg-[#050A12]" />
             <span>Rescue Depot</span>
           </div>
           <div className="flex items-center gap-1.5">
@@ -599,11 +841,11 @@ export default function CommandMap({
             <span>High Shelter</span>
           </div>
           <div className="flex items-center gap-1.5">
-            <span className="h-[2px] w-3 bg-[#EF4444]" />
+            <span className="h-[2.5px] w-3 bg-[#EF4444]" />
             <span>Submerged Rd</span>
           </div>
-          <div className="flex items-center gap-1.5">
-            <span className="h-2 w-3 rounded-[1px] bg-[#0E94D6]/60 border border-[#22D3EE]/50" />
+          <div className="flex items-center gap-1.5 col-span-2">
+            <span className="h-2 w-3 rounded-[1px] bg-[#0E94D6]/45 border border-[#22D3EE]/45" />
             <span>Flood Extent</span>
           </div>
         </div>

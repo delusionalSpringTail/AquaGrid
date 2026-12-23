@@ -3,21 +3,27 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import dynamic from "next/dynamic";
 import {
+  AlertTriangle,
   Camera,
   ChevronLeft,
   ChevronRight,
-  Crosshair,
   Database,
   Droplets,
   QrCode,
-  Radio,
+  RefreshCw,
   RotateCcw,
-  ShieldAlert,
   Waves,
 } from "lucide-react";
 import RiverChart from "@/components/RiverChart";
+import DispatchPanel, { DispatchDetailCard } from "@/components/DispatchPanel";
 import type { CameraPreset } from "@/components/CommandMap";
-import type { RiverForecastResponse, SosAlert, StorageMode } from "@/lib/types";
+import type { PreferredDispatchMode } from "@/lib/routing";
+import type {
+  RescueDispatch,
+  RiverForecastResponse,
+  SosAlert,
+  StorageMode,
+} from "@/lib/types";
 
 const CommandMap = dynamic(() => import("@/components/CommandMap"), {
   ssr: false,
@@ -68,19 +74,6 @@ function getFloodStageBadge(levelM: number): FloodStageBadge {
   };
 }
 
-function priorityBadgeClasses(priority: SosAlert["priority"], status: SosAlert["status"]): string {
-  if (status === "RESCUED") {
-    return "border-[#10B981]/30 bg-[#10B981]/10 text-[#10B981]";
-  }
-  if (priority === "CRITICAL") {
-    return "border-[#EF4444]/40 bg-[#EF4444]/15 text-[#EF4444]";
-  }
-  if (priority === "HIGH") {
-    return "border-[#F59E0B]/40 bg-[#F59E0B]/15 text-[#F59E0B]";
-  }
-  return "border-[#10B981]/35 bg-[#10B981]/10 text-[#10B981]";
-}
-
 export default function DashboardPage() {
   const [alerts, setAlerts] = useState<SosAlert[]>([]);
   const [storageMode, setStorageMode] = useState<StorageMode | null>(null);
@@ -93,6 +86,10 @@ export default function DashboardPage() {
   const [cameraPresetSeq, setCameraPresetSeq] = useState(0);
   const [focusCoord, setFocusCoord] = useState<[number, number] | null>(null);
   const [selectedAlertId, setSelectedAlertId] = useState<string | null>(null);
+  const [activeDispatch, setActiveDispatch] = useState<RescueDispatch | null>(null);
+  const [preferredMode, setPreferredMode] = useState<PreferredDispatchMode>("AUTO");
+  const [dispatching, setDispatching] = useState(false);
+  const [mutatingAlertId, setMutatingAlertId] = useState<string | null>(null);
   const [railOpen, setRailOpen] = useState(true);
 
   const [resetting, setResetting] = useState(false);
@@ -218,6 +215,148 @@ export default function DashboardPage() {
     setRailOpen(true);
   }, []);
 
+  const handleJumpToAlertId = useCallback(
+    (alertId: string) => {
+      const target = alerts.find((a) => a._id === alertId);
+      if (target) {
+        handleSelectAlert(target);
+      }
+    },
+    [alerts, handleSelectAlert]
+  );
+
+  const handleDispatch = useCallback(
+    async (alertId: string, modeOverride?: PreferredDispatchMode) => {
+      if (dispatching) return;
+      const modeToUse = modeOverride ?? preferredMode;
+      setDispatching(true);
+      try {
+        const res = await fetch("/api/dispatch", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            alertId,
+            floodLevelM,
+            preferredMode: modeToUse,
+          }),
+        });
+        const json = (await res.json()) as {
+          dispatch?: RescueDispatch;
+          alert?: SosAlert;
+          storageMode?: StorageMode;
+          error?: string;
+        };
+        if (!res.ok || !json.dispatch) {
+          showNotice(json.error ?? "Dispatch failed");
+          return;
+        }
+        setActiveDispatch(json.dispatch);
+        if (json.alert) {
+          const updated = json.alert;
+          setAlerts((prev) => prev.map((a) => (a._id === updated._id ? updated : a)));
+        }
+        if (json.storageMode === "mongodb" || json.storageMode === "memory") {
+          setStorageMode(json.storageMode);
+        }
+        setSelectedAlertId(alertId);
+
+        const d = json.dispatch;
+        if (d.rerouted) {
+          showNotice(
+            `Rerouted (${d.vehicleMode}) — avoided ${d.floodedSegmentsAvoided} flooded road${
+              d.floodedSegmentsAvoided === 1 ? "" : "s"
+            }`
+          );
+        } else {
+          showNotice(`${d.vehicleMode} dispatched · ETA ${d.etaMinutes} min`);
+        }
+      } catch {
+        showNotice("Dispatch failed — network error");
+      } finally {
+        setDispatching(false);
+      }
+    },
+    [dispatching, preferredMode, floodLevelM, showNotice]
+  );
+
+  const handleMarkRescued = useCallback(
+    async (alertId: string) => {
+      if (mutatingAlertId) return;
+      setMutatingAlertId(alertId);
+      try {
+        const res = await fetch(`/api/sos/${encodeURIComponent(alertId)}`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ status: "RESCUED" }),
+        });
+        const json = (await res.json()) as {
+          alert?: SosAlert;
+          storageMode?: StorageMode;
+          error?: string;
+        };
+        if (!res.ok || !json.alert) {
+          showNotice(json.error ?? "Status update failed");
+          return;
+        }
+        const updated = json.alert;
+        setAlerts((prev) => prev.map((a) => (a._id === updated._id ? updated : a)));
+        if (json.storageMode === "mongodb" || json.storageMode === "memory") {
+          setStorageMode(json.storageMode);
+        }
+        if (activeDispatch?.alertId === alertId) {
+          setActiveDispatch(null);
+        }
+        showNotice(`Marked rescued — ${updated.name}`);
+      } catch {
+        showNotice("Update failed — network error");
+      } finally {
+        setMutatingAlertId(null);
+      }
+    },
+    [mutatingAlertId, activeDispatch, showNotice]
+  );
+
+  const handleDeleteAlert = useCallback(
+    async (alertId: string) => {
+      if (mutatingAlertId) return;
+      setMutatingAlertId(alertId);
+      try {
+        const res = await fetch(`/api/sos/${encodeURIComponent(alertId)}`, {
+          method: "DELETE",
+        });
+        const json = (await res.json()) as {
+          ok?: boolean;
+          storageMode?: StorageMode;
+          error?: string;
+        };
+        if (!res.ok) {
+          showNotice(json.error ?? "Delete failed");
+          return;
+        }
+        setAlerts((prev) => prev.filter((a) => a._id !== alertId));
+        if (selectedAlertId === alertId) {
+          setSelectedAlertId(null);
+        }
+        if (activeDispatch?.alertId === alertId) {
+          setActiveDispatch(null);
+        }
+        if (json.storageMode === "mongodb" || json.storageMode === "memory") {
+          setStorageMode(json.storageMode);
+        }
+        showNotice("SOS alert removed");
+      } catch {
+        showNotice("Delete failed — network error");
+      } finally {
+        setMutatingAlertId(null);
+      }
+    },
+    [mutatingAlertId, selectedAlertId, activeDispatch, showNotice]
+  );
+
+  const waterChangedForDispatch =
+    Boolean(activeDispatch) &&
+    Math.abs(floodLevelM - (activeDispatch?.floodLevelM ?? floodLevelM)) >= 0.05;
+
   const handleResetDemo = useCallback(async () => {
     if (resetting) return;
     setResetting(true);
@@ -241,6 +380,7 @@ export default function DashboardPage() {
         setStorageMode(json.storageMode);
       }
       setSelectedAlertId(null);
+      setActiveDispatch(null);
       setFocusCoord(null);
       handleSelectPreset("overview");
       showNotice(`Demo reset (${json.seededCount ?? 6} alerts seeded)`);
@@ -376,7 +516,7 @@ export default function DashboardPage() {
           focusCoord={focusCoord}
           selectedAlertId={selectedAlertId}
           onSelectAlert={handleSelectAlert}
-          activeDispatch={null}
+          activeDispatch={activeDispatch}
           legendOffsetPx={railOpen ? 292 : 12}
         />
 
@@ -396,113 +536,13 @@ export default function DashboardPage() {
               />
             </div>
 
-            {/* Dispatch Panel slot (Phase 3 drops right in here) */}
-            <div className="flex items-center justify-between px-3 py-2 border-b border-slate-400/10 shrink-0">
-              <div className="flex items-center gap-1.5">
-                <ShieldAlert className="h-3.5 w-3.5 text-[#EF4444]" strokeWidth={1.75} />
-                <span className="text-[10px] font-medium uppercase tracking-[0.12em] text-slate-400">
-                  SOS Queue
-                </span>
-              </div>
-              <div className="inline-flex items-center gap-1 text-[9px] font-mono text-slate-400 tabular-nums">
-                <Radio className="h-3 w-3 text-[#10B981]" strokeWidth={1.75} />
-                <span>2s live · {alerts.length}</span>
-              </div>
-            </div>
-
-            <div className="aquagrid-scroll flex-1 min-h-0 overflow-y-auto divide-y divide-slate-400/10">
-              {selectedAlert && (
-                <div className="bg-[#101A2B] px-3 py-2.5">
-                  <div className="flex items-center justify-between gap-2 mb-1">
-                    <span
-                      className={`rounded border px-1.5 py-0.5 text-[9px] font-mono font-semibold uppercase tracking-wider ${priorityBadgeClasses(
-                        selectedAlert.priority,
-                        selectedAlert.status
-                      )}`}
-                    >
-                      {selectedAlert.status === "RESCUED" ? "RESCUED" : selectedAlert.priority}
-                    </span>
-                    <span className="text-[10px] font-mono text-slate-400 tabular-nums">
-                      Score {selectedAlert.urgencyScore}
-                    </span>
-                  </div>
-                  <div className="text-xs font-medium text-[#F1F5F9]">
-                    {selectedAlert.name}
-                    <span className="ml-1.5 font-mono text-[10px] text-slate-400 tabular-nums">
-                      ({selectedAlert.headcount}p)
-                    </span>
-                  </div>
-                  <p className="mt-1 text-[11px] leading-snug text-slate-300 font-[family-name:var(--font-hind-siliguri)]">
-                    {selectedAlert.message}
-                  </p>
-                  <div className="mt-2 flex items-center justify-between text-[9px] font-mono text-slate-500">
-                    <span className="truncate">{selectedAlert.areaLabel}</span>
-                    <span className="shrink-0 text-[#22D3EE]">Dispatch: Phase 3</span>
-                  </div>
-                </div>
-              )}
-
-              {alerts.length === 0 ? (
-                <div className="px-3 py-6 text-center text-[11px] text-slate-500">
-                  No SOS alerts active.
-                </div>
-              ) : (
-                alerts.map((alert) => {
-                  const isSelected = alert._id === selectedAlertId;
-                  return (
-                    <button
-                      key={alert._id}
-                      type="button"
-                      onClick={() => handleSelectAlert(alert)}
-                      className={`w-full text-left px-3 py-2 transition-colors ${
-                        isSelected
-                          ? "bg-[#101A2B]"
-                          : "hover:bg-[#101A2B]/60"
-                      }`}
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <div className="flex items-center gap-1.5 min-w-0">
-                          <span
-                            className={`h-1.5 w-1.5 rounded-full shrink-0 ${
-                              alert.status === "RESCUED"
-                                ? "bg-[#10B981]"
-                                : alert.priority === "CRITICAL"
-                                  ? "bg-[#EF4444]"
-                                  : alert.priority === "HIGH"
-                                    ? "bg-[#F59E0B]"
-                                    : "bg-[#10B981]"
-                            }`}
-                          />
-                          <span className="text-xs font-medium text-[#F1F5F9] truncate">
-                            {alert.name}
-                          </span>
-                        </div>
-                        <span className="font-mono text-[10px] text-slate-400 tabular-nums shrink-0">
-                          {alert.headcount}p · {alert.urgencyScore}
-                        </span>
-                      </div>
-                      <div className="mt-0.5 flex items-center justify-between gap-2">
-                        <span className="text-[10px] text-slate-400 truncate">
-                          {alert.areaLabel}
-                        </span>
-                        <span className="text-[9px] font-mono uppercase tracking-wider text-slate-500 shrink-0">
-                          {alert.status}
-                        </span>
-                      </div>
-                    </button>
-                  );
-                })
-              )}
-            </div>
-
-            {/* Compact footer note inside rail */}
-            <div className="shrink-0 border-t border-slate-400/10 px-3 py-1.5 flex items-center justify-between text-[9px] font-mono text-slate-500">
-              <span className="inline-flex items-center gap-1">
-                <Crosshair className="h-3 w-3" strokeWidth={1.75} />
-                Click pillar to inspect
-              </span>
-              <span>DispatchSlot v1</span>
-            </div>
+            {/* Live Dispatch Queue (Phase 3) */}
+            <DispatchPanel
+              alerts={alerts}
+              selectedAlertId={selectedAlertId}
+              activeDispatch={activeDispatch}
+              onSelectAlert={handleSelectAlert}
+            />
           </div>
 
           {/* Collapse/Expand Handle */}
@@ -520,6 +560,24 @@ export default function DashboardPage() {
           </button>
         </aside>
 
+        {/* Compact floating right Alert Inspector + Active Dispatch Telemetry Card */}
+        {selectedAlert && (
+          <DispatchDetailCard
+            key={selectedAlert._id}
+            alert={selectedAlert}
+            activeDispatch={activeDispatch}
+            preferredMode={preferredMode}
+            onChangeMode={setPreferredMode}
+            onDispatch={handleDispatch}
+            onMarkRescued={handleMarkRescued}
+            onDelete={handleDeleteAlert}
+            onClose={() => setSelectedAlertId(null)}
+            onJumpToActiveDispatch={handleJumpToAlertId}
+            dispatching={dispatching}
+            mutating={mutatingAlertId === selectedAlert._id}
+          />
+        )}
+
         {/* Subtle inline status toast (no alert()/confirm()) */}
         {notice && (
           <div className="pointer-events-none absolute top-3 left-1/2 -translate-x-1/2 z-30 rounded border border-[#22D3EE]/30 bg-[#0A111D]/94 px-3 py-1.5 text-[11px] font-mono text-[#F1F5F9] backdrop-blur-sm">
@@ -529,12 +587,26 @@ export default function DashboardPage() {
 
         {/* Compact floating bottom Flood Water Level Slider bar */}
         <div
-          className={`absolute bottom-3 z-20 transition-all duration-200 ${
-            railOpen
-              ? "left-[296px] right-4 flex justify-center"
-              : "left-4 right-4 flex justify-center"
+          className={`pointer-events-none absolute bottom-3 z-20 flex flex-col items-center gap-1.5 transition-all duration-200 ${
+            railOpen ? "left-[296px] right-4" : "left-4 right-4"
           }`}
         >
+          {waterChangedForDispatch && activeDispatch && (
+            <button
+              type="button"
+              onClick={() => void handleDispatch(activeDispatch.alertId)}
+              disabled={dispatching}
+              className="pointer-events-auto inline-flex items-center gap-1.5 rounded border border-[#F59E0B]/50 bg-[#0A111D]/94 px-2.5 py-1 text-[10px] font-mono font-medium text-[#F59E0B] hover:bg-[#F59E0B]/15 disabled:opacity-60 backdrop-blur-sm transition-colors"
+            >
+              <AlertTriangle className="h-3 w-3 shrink-0" strokeWidth={1.75} />
+              <span>Water changed — Recalculate Dispatch</span>
+              <RefreshCw
+                className={`h-3 w-3 shrink-0 ${dispatching ? "animate-spin" : ""}`}
+                strokeWidth={1.75}
+              />
+            </button>
+          )}
+
           <div className="pointer-events-auto flex w-full max-w-[470px] items-center gap-3 rounded-md border border-slate-400/15 bg-[#0A111D]/92 px-3 py-2 backdrop-blur-sm">
             <div className="flex items-center gap-1.5 shrink-0">
               <Droplets className="h-3.5 w-3.5 text-[#22D3EE]" strokeWidth={1.75} />
