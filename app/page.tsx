@@ -16,6 +16,7 @@ import {
 } from "lucide-react";
 import RiverChart from "@/components/RiverChart";
 import DispatchPanel, { DispatchDetailCard } from "@/components/DispatchPanel";
+import QrModal from "@/components/QrModal";
 import type { CameraPreset } from "@/components/CommandMap";
 import type { PreferredDispatchMode } from "@/lib/routing";
 import type {
@@ -91,6 +92,7 @@ export default function DashboardPage() {
   const [dispatching, setDispatching] = useState(false);
   const [mutatingAlertId, setMutatingAlertId] = useState<string | null>(null);
   const [railOpen, setRailOpen] = useState(true);
+  const [qrOpen, setQrOpen] = useState(false);
 
   const [resetting, setResetting] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
@@ -473,9 +475,9 @@ export default function DashboardPage() {
         <div className="flex items-center gap-1.5 shrink-0">
           <button
             type="button"
-            onClick={() => showNotice("QR SOS modal connects in Phase 4")}
+            onClick={() => setQrOpen(true)}
             className="inline-flex items-center gap-1.5 rounded border border-slate-400/15 bg-[#101A2B]/70 px-2 py-1 text-[10px] font-medium text-slate-300 hover:border-[#22D3EE]/35 hover:text-[#F1F5F9] transition-colors"
-            title="Citizen QR SOS link (Phase 4)"
+            title="Open citizen QR SOS link"
           >
             <QrCode className="h-3.5 w-3.5 text-[#22D3EE]" strokeWidth={1.75} />
             <span className="hidden xl:inline">QR SOS</span>
@@ -643,6 +645,8 @@ export default function DashboardPage() {
           </div>
         </div>
       </main>
+
+      <QrModal open={qrOpen} onClose={() => setQrOpen(false)} />
     </div>
   );
 }
