@@ -1,0 +1,127 @@
+import { NextResponse } from "next/server";
+import { getFallbackRiverForecast } from "@/lib/corridor-data";
+import type { RiverForecastResponse } from "@/lib/types";
+
+export const dynamic = "force-dynamic";
+
+const OPEN_METEO_FLOOD_URL =
+  "https://flood-api.open-meteo.com/v1/flood?latitude=24.8992,25.0309&longitude=91.8685,91.4038&daily=river_discharge&forecast_days=30&timezone=GMT";
+
+const CACHE_TTL_MS = 30 * 60 * 1000; // 30 minutes
+const FETCH_TIMEOUT_MS = 5000;
+
+declare global {
+  var __aquagridFloodCache:
+    | { data: RiverForecastResponse; expiresAt: number }
+    | undefined;
+}
+
+interface OpenMeteoLocationPayload {
+  daily?: {
+    time?: string[];
+    river_discharge?: (number | null)[];
+  };
+}
+
+function buildFallbackResponse(): RiverForecastResponse {
+  const rows = getFallbackRiverForecast();
+  const sylhet = rows.map((r) => ({ date: r.date, discharge: r.sylhetDischarge }));
+  const sunamganj = rows.map((r) => ({ date: r.date, discharge: r.sunamganjDischarge }));
+  const peakDischarge = Math.max(
+    ...sylhet.map((p) => p.discharge),
+    ...sunamganj.map((p) => p.discharge),
+    0
+  );
+
+  return {
+    sylhet,
+    sunamganj,
+    peakDischarge,
+    source: "fallback",
+    fetchedAt: new Date().toISOString(),
+  };
+}
+
+function normalizeSeries(payload?: OpenMeteoLocationPayload): { date: string; discharge: number }[] {
+  const times = payload?.daily?.time;
+  const values = payload?.daily?.river_discharge;
+  if (!Array.isArray(times) || !Array.isArray(values) || times.length === 0) {
+    return [];
+  }
+
+  const out: { date: string; discharge: number }[] = [];
+  for (let i = 0; i < Math.min(times.length, values.length); i++) {
+    const val = values[i];
+    if (typeof val === "number" && Number.isFinite(val)) {
+      out.push({
+        date: times[i],
+        discharge: Math.round(val),
+      });
+    }
+  }
+  return out;
+}
+
+export async function GET() {
+  const cached = globalThis.__aquagridFloodCache;
+  if (cached && cached.expiresAt > Date.now()) {
+    return NextResponse.json(cached.data);
+  }
+
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
+
+  try {
+    const res = await fetch(OPEN_METEO_FLOOD_URL, {
+      signal: controller.signal,
+      next: { revalidate: 1800 },
+    });
+
+    if (!res.ok) {
+      throw new Error(`Open-Meteo returned HTTP ${res.status}`);
+    }
+
+    const raw = (await res.json()) as OpenMeteoLocationPayload | OpenMeteoLocationPayload[];
+    const locations = Array.isArray(raw) ? raw : [raw];
+    const sylhet = normalizeSeries(locations[0]);
+    const sunamganj = normalizeSeries(locations[1]);
+
+    if (sylhet.length === 0 || sunamganj.length === 0) {
+      throw new Error("Open-Meteo response missing daily river_discharge series");
+    }
+
+    const peakDischarge = Math.max(
+      ...sylhet.map((p) => p.discharge),
+      ...sunamganj.map((p) => p.discharge),
+      0
+    );
+
+    const payload: RiverForecastResponse = {
+      sylhet,
+      sunamganj,
+      peakDischarge,
+      source: "live",
+      fetchedAt: new Date().toISOString(),
+    };
+
+    globalThis.__aquagridFloodCache = {
+      data: payload,
+      expiresAt: Date.now() + CACHE_TTL_MS,
+    };
+
+    return NextResponse.json(payload);
+  } catch (err) {
+    console.warn(
+      "[aquagrid] Open-Meteo Flood API unavailable, using static fallback:",
+      err instanceof Error ? err.message : err
+    );
+    const fallback = buildFallbackResponse();
+    globalThis.__aquagridFloodCache = {
+      data: fallback,
+      expiresAt: Date.now() + 5 * 60 * 1000, // retry live sooner after fallback
+    };
+    return NextResponse.json(fallback);
+  } finally {
+    clearTimeout(timeout);
+  }
+}
