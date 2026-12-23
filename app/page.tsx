@@ -17,6 +17,7 @@ import {
 import RiverChart from "@/components/RiverChart";
 import DispatchPanel, { DispatchDetailCard } from "@/components/DispatchPanel";
 import QrModal from "@/components/QrModal";
+import AerialScanner from "@/components/AerialScanner";
 import type { CameraPreset } from "@/components/CommandMap";
 import type { PreferredDispatchMode } from "@/lib/routing";
 import type {
@@ -93,6 +94,7 @@ export default function DashboardPage() {
   const [mutatingAlertId, setMutatingAlertId] = useState<string | null>(null);
   const [railOpen, setRailOpen] = useState(true);
   const [qrOpen, setQrOpen] = useState(false);
+  const [scannerOpen, setScannerOpen] = useState(false);
 
   const [resetting, setResetting] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
@@ -215,7 +217,26 @@ export default function DashboardPage() {
     setSelectedAlertId(alert._id);
     setFocusCoord(alert.location.coordinates);
     setRailOpen(true);
+    setScannerOpen(false);
   }, []);
+
+  const handleAerialPinned = useCallback(
+    (alert: SosAlert, mode?: StorageMode) => {
+      setAlerts((prev) => {
+        if (prev.some((a) => a._id === alert._id)) return prev;
+        return [alert, ...prev];
+      });
+      if (mode === "mongodb" || mode === "memory") {
+        setStorageMode(mode);
+      }
+      setSelectedAlertId(alert._id);
+      setFocusCoord(alert.location.coordinates);
+      setRailOpen(true);
+      showNotice("Aerial detection pinned to map");
+      void fetchAlerts();
+    },
+    [fetchAlerts, showNotice]
+  );
 
   const handleJumpToAlertId = useCallback(
     (alertId: string) => {
@@ -485,9 +506,13 @@ export default function DashboardPage() {
 
           <button
             type="button"
-            onClick={() => showNotice("Aerial AI drawer connects in Phase 5")}
-            className="inline-flex items-center gap-1.5 rounded border border-slate-400/15 bg-[#101A2B]/70 px-2 py-1 text-[10px] font-medium text-slate-300 hover:border-[#22D3EE]/35 hover:text-[#F1F5F9] transition-colors"
-            title="Aerial AI Scanner (Phase 5)"
+            onClick={() => setScannerOpen((v) => !v)}
+            className={`inline-flex items-center gap-1.5 rounded border px-2 py-1 text-[10px] font-medium transition-colors ${
+              scannerOpen
+                ? "border-[#22D3EE]/50 bg-[#22D3EE]/15 text-[#22D3EE]"
+                : "border-slate-400/15 bg-[#101A2B]/70 text-slate-300 hover:border-[#22D3EE]/35 hover:text-[#F1F5F9]"
+            }`}
+            title="Toggle Aerial AI Scanner"
           >
             <Camera className="h-3.5 w-3.5 text-[#22D3EE]" strokeWidth={1.75} />
             <span className="hidden xl:inline">Aerial AI</span>
@@ -563,7 +588,7 @@ export default function DashboardPage() {
         </aside>
 
         {/* Compact floating right Alert Inspector + Active Dispatch Telemetry Card */}
-        {selectedAlert && (
+        {selectedAlert && !scannerOpen && (
           <DispatchDetailCard
             key={selectedAlert._id}
             alert={selectedAlert}
@@ -579,6 +604,13 @@ export default function DashboardPage() {
             mutating={mutatingAlertId === selectedAlert._id}
           />
         )}
+
+        {/* Phase 5 Aerial AI Drone / Photo Scanner Drawer */}
+        <AerialScanner
+          open={scannerOpen}
+          onClose={() => setScannerOpen(false)}
+          onPinned={handleAerialPinned}
+        />
 
         {/* Subtle inline status toast (no alert()/confirm()) */}
         {notice && (
