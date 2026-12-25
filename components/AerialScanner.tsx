@@ -249,6 +249,30 @@ function resizeSourceToJpegDataUrl(
   return offscreen.toDataURL("image/jpeg", JPEG_QUALITY);
 }
 
+/*
+  Which detection labels show by default: greedy by box area, skipping
+  any label whose anchor sits too close to an already-shown one (the
+  stacked People pills over a rooftop). Suppressed labels reveal on
+  hover of their box. Coordinates are never altered.
+*/
+function visibleLabelIds(detections: FrameDetection[]): Set<string> {
+  const sorted = [...detections].sort((a, b) => {
+    const area = (d: FrameDetection) =>
+      (d.box[2] - d.box[0]) * (d.box[3] - d.box[1]);
+    return area(b) - area(a);
+  });
+  const shown: FrameDetection[] = [];
+  for (const det of sorted) {
+    const clash = shown.some(
+      (other) =>
+        Math.abs(other.box[1] - det.box[1]) < 210 &&
+        Math.abs(other.box[0] - det.box[0]) < 95
+    );
+    if (!clash) shown.push(det);
+  }
+  return new Set(shown.map((d) => d.id));
+}
+
 export default function AerialScanner({
   open,
   onClose,
@@ -512,7 +536,7 @@ export default function AerialScanner({
   return (
     <aside
       aria-label="Aerial AI Scanner"
-      className="absolute bottom-[84px] right-3 top-[68px] z-30 flex w-[388px] max-w-[calc(100vw-24px)] flex-col overflow-hidden rounded-3xl border border-[var(--hairline)] bg-[var(--bg-surface)]/95 text-[var(--text-primary)] shadow-2xl backdrop-blur-sm"
+      className="absolute bottom-[84px] right-3 top-1.5 z-30 flex w-[388px] max-w-[calc(100vw-24px)] flex-col overflow-hidden rounded-3xl border border-[var(--hairline)] bg-[var(--bg-surface)]/95 text-[var(--text-primary)] shadow-2xl backdrop-blur-sm"
     >
       <div className="flex shrink-0 items-center justify-between gap-3 px-4 pb-3 pt-4">
         <div className="flex min-w-0 items-center gap-3">
@@ -595,6 +619,7 @@ export default function AerialScanner({
 
               {/* Percentage-positioned bounding-box overlays from 0-1000 [ymin, xmin, ymax, xmax] */}
               {analysis?.detections.map((det) => {
+                    const labelVisible = visibleLabelIds(analysis.detections).has(det.id);
                 const [ymin, xmin, ymax, xmax] = det.box;
                 const style = getBoxStyle(det.label);
                 const topPct = (ymin / 1000) * 100;
@@ -618,7 +643,7 @@ export default function AerialScanner({
                     }}
                   >
                     <span
-                      className="absolute inline-flex items-center gap-1 whitespace-nowrap rounded-md bg-[#111518]/90 px-1.5 py-0.5 text-[10px] font-medium leading-none tabular-nums text-white"
+                      className={`absolute inline-flex items-center gap-1 whitespace-nowrap rounded-md bg-[#111518]/90 px-1.5 py-0.5 text-[10px] font-medium leading-none tabular-nums text-white transition-opacity ${labelVisible ? "opacity-100" : "opacity-0 group-hover:z-10 group-hover:opacity-100"}`}
                       style={{
                         top: labelInside ? 2 : -18,
                         ...(xmin > 620
