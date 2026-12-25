@@ -100,19 +100,10 @@ MONGODB_URI=your_connection_string  # enables persistent SOS storage
 npm run dev     # http://localhost:3000
 npm run build   # production build
 ```
-
-## Design
-
-AquaGrid uses a **matte charcoal design system** — borderless soft pills, generous breathing room, zero neon box-soup. The map, panels, and citizen app share one token palette across dark and light themes, so the whole product reads as a single calm instrument, even when the situation isn't.
-
 ---
 
 <div align="center">
 
-Built for the **RE Innovation Summit 2026** · Domain 8: AI & Smart Technologies
-
-**Made by [friday](https://github.com/delusionalSpringTail)**
-
-[▶ Live demo](https://project-aquagrid.vercel.app/) · [Report an issue](https://github.com/delusionalSpringTail/AquaGrid/issues)
+**Made by Iqbal Hasan & Rafid Hasan**
 
 </div>
