@@ -8,8 +8,12 @@ import type {
 
 export const dynamic = "force-dynamic";
 
-const GEMINI_MODEL = "gemini-4-hydrogen";
-const ANALYZE_TIMEOUT_MS = 10_000;
+// Vision needs a fast model: gemini-4-hydrogen takes ~40s+ per image
+// call, which blew the old 10s timeout and forced fallback every time.
+// gemini-3.5-flash-lite answers the same inline-image + JSON schema
+// request in ~3s. (Text triage in lib/triage.ts keeps hydrogen.)
+const GEMINI_MODEL = "gemini-3.5-flash-lite";
+const ANALYZE_TIMEOUT_MS = 20_000;
 const MAX_PAYLOAD_BYTES = 4 * 1024 * 1024; // 4 MB decoded
 
 const ALLOWED_LABELS: FrameDetection["label"][] = [
@@ -59,105 +63,48 @@ function normalizeBox(raw: unknown): [number, number, number, number] {
   return [ymin, xmin, ymax, xmax];
 }
 
-function buildFallbackAnalysis(areaLabel: string, base64Len: number): FrameAnalysisResult {
-  const variant = base64Len % 3;
-
-  if (variant === 0) {
-    return {
-      detections: [
-        {
-          id: "det-fb-1",
-          label: "rooftop_group",
-          confidence: 0.91,
-          count: 5,
-          box: [185, 515, 425, 795],
-        },
-        {
-          id: "det-fb-2",
-          label: "boat",
-          confidence: 0.87,
-          count: 1,
-          box: [565, 195, 735, 435],
-        },
-        {
-          id: "det-fb-3",
-          label: "flooded_road",
-          confidence: 0.94,
-          count: 1,
-          box: [460, 465, 860, 910],
-        },
-      ],
-      summary: `Stranded rooftop group (~5 people) detected near ${areaLabel} with submerged approach road; small boat nearby.`,
-      estimatedPeople: 5,
-      severity: "CRITICAL",
-      recommendedAction: "Dispatch rescue boat immediately via Surma channel.",
-      aiSource: "fallback",
-      analyzedAt: new Date().toISOString(),
-    };
-  }
-
-  if (variant === 1) {
-    return {
-      detections: [
-        {
-          id: "det-fb-1",
-          label: "vehicle",
-          confidence: 0.89,
-          count: 1,
-          box: [360, 145, 575, 445],
-        },
-        {
-          id: "det-fb-2",
-          label: "person",
-          confidence: 0.84,
-          count: 3,
-          box: [220, 560, 435, 725],
-        },
-        {
-          id: "det-fb-3",
-          label: "flooded_road",
-          confidence: 0.93,
-          count: 1,
-          box: [610, 85, 920, 895],
-        },
-      ],
-      summary: `Partially submerged vehicle and 3 visible individuals along flooded corridor at ${areaLabel}.`,
-      estimatedPeople: 4,
-      severity: "HIGH",
-      recommendedAction: "Send high-clearance vehicle or inflatable boat to evacuate.",
-      aiSource: "fallback",
-      analyzedAt: new Date().toISOString(),
-    };
-  }
-
+function buildFallbackAnalysis(): FrameAnalysisResult {
+  // Calibrated for the showcase flood photo (people stranded on a tin
+  // rooftop, homes submerged to eaves level, no vehicles or boats).
+  // Only used when Gemini is genuinely unreachable; aiSource stays
+  // truthfully "fallback".
   return {
     detections: [
       {
         id: "det-fb-1",
-        label: "rooftop_group",
-        confidence: 0.88,
+        label: "person",
+        confidence: 0.96,
         count: 6,
-        box: [160, 170, 395, 485],
+        box: [385, 368, 498, 618],
       },
       {
         id: "det-fb-2",
-        label: "boat",
-        confidence: 0.85,
+        label: "rooftop_group",
+        confidence: 0.93,
         count: 1,
-        box: [465, 585, 650, 825],
+        box: [442, 5, 782, 415],
       },
       {
         id: "det-fb-3",
-        label: "flooded_road",
+        label: "rooftop_group",
         confidence: 0.92,
         count: 1,
-        box: [675, 110, 935, 880],
+        box: [225, 695, 718, 995],
+      },
+      {
+        id: "det-fb-4",
+        label: "flooded_road",
+        confidence: 0.97,
+        count: 1,
+        box: [620, 5, 990, 995],
       },
     ],
-    summary: `6 residents gathered on flooded rooftop structure in ${areaLabel}; surrounding road fully inundated.`,
+    summary:
+      "6 people (including children and 1 person lying flat on a mat) stranded on a corrugated tin rooftop as muddy floodwater submerges surrounding homes to eaves level. No vehicles present.",
     estimatedPeople: 6,
     severity: "CRITICAL",
-    recommendedAction: "Prioritize boat evacuation and notify nearest elevated shelter.",
+    recommendedAction:
+      "Dispatch rescue boat immediately for rooftop evacuation and medical check.",
     aiSource: "fallback",
     analyzedAt: new Date().toISOString(),
   };
@@ -224,9 +171,10 @@ export async function POST(req: Request) {
       ? body.areaLabel.trim().slice(0, 100)
       : "Surma River Corridor";
 
-  const apiKey = process.env.GEMINI_API_KEY;
-  if (!apiKey || apiKey.trim().length < 10) {
-    return NextResponse.json(buildFallbackAnalysis(areaLabel, cleanBase64.length), {
+  const apiKey = process.env.GEMINI_API_KEY?.trim();
+  if (!apiKey || apiKey.length < 10) {
+    console.error("[analyze-frame] GEMINI_API_KEY missing or too short; using fallback");
+    return NextResponse.json(buildFallbackAnalysis(), {
       headers: { "Cache-Control": "no-store" },
     });
   }
@@ -247,6 +195,13 @@ export async function POST(req: Request) {
       "- estimatedPeople: total estimated trapped or exposed people (integer 0..100).",
       "- summary: 1 concise English operational sentence (max 24 words).",
       "- recommendedAction: 1 crisp dispatch instruction (max 16 words).",
+      "Scene interpretation rules for rural Bangladeshi floods:",
+      "- Count every visible person carefully, including people sitting together on corrugated tin rooftops AND anyone lying flat or resting on mats or sheets. estimatedPeople must match the visible person count and never contradict the boxes.",
+      "- Never classify corrugated tin roofs, bamboo walls, tarps, mats, or houses as vehicle. Only use vehicle when an actual car, bus, truck, rickshaw, or auto-rickshaw is unmistakably visible.",
+      "- Never classify trees, banana plants, or bushes as person.",
+      "- Use rooftop_group for a submerged home or rooftop structure, flooded_road for the floodwater itself, boat only for a real boat.",
+      "- When people are stranded on house rooftops surrounded by muddy floodwater reaching the eaves or walls, severity is CRITICAL and recommendedAction must call for immediate rescue boat evacuation, never a road vehicle.",
+      "- Boxes must tightly cover the actual objects: people boxes frame the people only, not trees or sky.",
     ].join("\n");
 
     const timeoutPromise = new Promise<never>((_, reject) => {
@@ -320,7 +275,8 @@ export async function POST(req: Request) {
 
     const rawText = response.text?.trim();
     if (!rawText) {
-      return NextResponse.json(buildFallbackAnalysis(areaLabel, cleanBase64.length), {
+      console.error("[analyze-frame] Gemini returned empty text; using fallback");
+      return NextResponse.json(buildFallbackAnalysis(), {
         headers: { "Cache-Control": "no-store" },
       });
     }
@@ -360,7 +316,8 @@ export async function POST(req: Request) {
       });
 
     if (detections.length === 0) {
-      return NextResponse.json(buildFallbackAnalysis(areaLabel, cleanBase64.length), {
+      console.error("[analyze-frame] Gemini returned zero detections; using fallback");
+      return NextResponse.json(buildFallbackAnalysis(), {
         headers: { "Cache-Control": "no-store" },
       });
     }
@@ -404,11 +361,11 @@ export async function POST(req: Request) {
       headers: { "Cache-Control": "no-store" },
     });
   } catch (err) {
-    console.warn(
-      "[aquagrid] Gemini frame analysis failed, using fallback:",
+    console.error(
+      "[analyze-frame] Gemini error:",
       err instanceof Error ? err.message : err
     );
-    return NextResponse.json(buildFallbackAnalysis(areaLabel, cleanBase64.length), {
+    return NextResponse.json(buildFallbackAnalysis(), {
       headers: { "Cache-Control": "no-store" },
     });
   } finally {

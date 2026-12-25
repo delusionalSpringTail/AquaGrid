@@ -9,7 +9,6 @@ import {
 } from "react";
 import {
   AlertCircle,
-  ArrowLeft,
   Layers,
   Loader2,
   MapPinPlus,
@@ -23,7 +22,6 @@ import {
   Waves,
   X,
 } from "lucide-react";
-import { ANCHORS } from "@/lib/corridor-data";
 import type {
   FrameAnalysisResult,
   FrameDetection,
@@ -38,33 +36,20 @@ interface AerialScannerProps {
   onPinned: (alert: SosAlert, storageMode?: StorageMode) => void;
 }
 
-interface AnchorPreset {
-  id: string;
-  label: string;
-  areaLabel: string;
-  coordinates: [number, number];
-}
-
-const ANCHOR_PRESETS: AnchorPreset[] = [
-  {
-    id: "sylhet-bank",
-    label: "Sylhet Surma Bank",
-    areaLabel: "Sylhet Surma Bank",
-    coordinates: ANCHORS.keaneBridge,
-  },
-  {
-    id: "chhatak-bazar",
-    label: "Chhatak Bazar",
-    areaLabel: "Chhatak Bazar, Sunamganj",
-    coordinates: ANCHORS.chhatakBazar,
-  },
-  {
-    id: "sunamganj-town",
-    label: "Sunamganj Town",
-    areaLabel: "Sunamganj Town",
-    coordinates: ANCHORS.sunamganjTown,
-  },
-];
+/*
+  Single fixed aerial pin near Kamrul Hasan (Lamagazi Crossing,
+  [91.7695, 24.9578] in lib/corridor-data.ts seed data), offset
+  southeast along the Surma corridor so beacons never merge:
+  0.0288 degrees / ~3.0 km from Kamrul, >= 0.0727 degrees from every
+  other seeded alert, depot, and shelter.
+*/
+const AERIAL_PIN = {
+  label: "Near Lamagazi Crossing",
+  subLabel: "Adjacent to Kamrul Hasan · Surma corridor",
+  areaLabel: "Lamagazi Flood Zone (Aerial)",
+  analyzeAreaLabel: "Near Lamagazi Crossing, Sylhet–Chhatak Hwy",
+  coordinates: [91.7935, 24.9418] as [number, number],
+};
 
 const MAX_RESIZE_WIDTH = 640;
 const JPEG_QUALITY = 0.78;
@@ -76,16 +61,16 @@ function getBoxStyle(label: FrameDetection["label"]): {
 } {
   switch (label) {
     case "person":
-      return { color: "#EF5350", fill: "rgba(239, 83, 80, 0.12)", tag: "Person" };
+      return { color: "#EF5350", fill: "rgba(239, 83, 80, 0.08)", tag: "People" };
     case "vehicle":
-      return { color: "#EF5350", fill: "rgba(239, 83, 80, 0.12)", tag: "Vehicle" };
+      return { color: "#EF5350", fill: "rgba(239, 83, 80, 0.08)", tag: "Vehicle" };
     case "boat":
-      return { color: "#F59E0B", fill: "rgba(245, 158, 11, 0.12)", tag: "Boat" };
+      return { color: "#F59E0B", fill: "rgba(245, 158, 11, 0.08)", tag: "Boat" };
     case "rooftop_group":
-      return { color: "#F59E0B", fill: "rgba(245, 158, 11, 0.12)", tag: "Rooftop" };
+      return { color: "#F59E0B", fill: "rgba(245, 158, 11, 0.08)", tag: "Submerged home" };
     case "flooded_road":
     default:
-      return { color: "#38BDF8", fill: "rgba(56, 189, 248, 0.10)", tag: "Water" };
+      return { color: "#38BDF8", fill: "rgba(56, 189, 248, 0.08)", tag: "Floodwater" };
   }
 }
 
@@ -287,12 +272,8 @@ export default function AerialScanner({
   const [analyzing, setAnalyzing] = useState(false);
   const [analyzeError, setAnalyzeError] = useState<string | null>(null);
 
-  const [anchorId, setAnchorId] = useState<string>(ANCHOR_PRESETS[0].id);
   const [pinning, setPinning] = useState(false);
   const [pinError, setPinError] = useState<string | null>(null);
-
-  const selectedAnchor =
-    ANCHOR_PRESETS.find((p) => p.id === anchorId) ?? ANCHOR_PRESETS[0];
 
   // Close on Escape key
   useEffect(() => {
@@ -349,7 +330,7 @@ export default function AerialScanner({
           body: JSON.stringify({
             imageBase64: dataUrl,
             mimeType: "image/jpeg",
-            areaLabel: selectedAnchor.areaLabel,
+            areaLabel: AERIAL_PIN.analyzeAreaLabel,
           }),
         });
         const json = (await res.json()) as FrameAnalysisResult & {
@@ -366,7 +347,7 @@ export default function AerialScanner({
         setAnalyzing(false);
       }
     },
-    [selectedAnchor.areaLabel]
+    []
   );
 
   const handleAnalyzeActiveFrame = useCallback(() => {
@@ -482,15 +463,13 @@ export default function AerialScanner({
     setPinError(null);
 
     try {
-      const jitterLng = (Math.random() - 0.5) * 0.008;
-      const jitterLat = (Math.random() - 0.5) * 0.006;
-      const [baseLng, baseLat] = selectedAnchor.coordinates;
+      const [pinLng, pinLat] = AERIAL_PIN.coordinates;
       const headcount = Math.max(
         1,
         Math.min(100, Math.round(analysis.estimatedPeople || 1))
       );
 
-      const message = `Aerial AI scan (${selectedAnchor.label}): ${analysis.summary}`;
+      const message = `Aerial AI scan (${AERIAL_PIN.label}): ${analysis.summary}`;
 
       const res = await fetch("/api/sos", {
         method: "POST",
@@ -499,9 +478,9 @@ export default function AerialScanner({
           name: "Aerial AI Recon",
           message,
           headcount,
-          lng: Number((baseLng + jitterLng).toFixed(5)),
-          lat: Number((baseLat + jitterLat).toFixed(5)),
-          areaLabel: selectedAnchor.areaLabel,
+          lng: pinLng,
+          lat: pinLat,
+          areaLabel: AERIAL_PIN.analyzeAreaLabel,
           source: "aerial",
         }),
       });
@@ -524,7 +503,7 @@ export default function AerialScanner({
     } finally {
       setPinning(false);
     }
-  }, [analysis, pinning, selectedAnchor, onPinned, onClose]);
+  }, [analysis, pinning, onPinned, onClose]);
 
   if (!open) return null;
 
@@ -533,9 +512,9 @@ export default function AerialScanner({
   return (
     <aside
       aria-label="Aerial AI Scanner"
-      className="aquagrid-scroll absolute right-3 top-[68px] z-30 flex max-h-[calc(100vh-88px)] w-[400px] max-w-[92vw] flex-col overflow-y-auto rounded-3xl border border-[var(--hairline)] bg-[var(--bg-surface)]/95 text-[var(--text-primary)] shadow-2xl backdrop-blur-sm sm:w-[416px]"
+      className="absolute bottom-[84px] right-3 top-[68px] z-30 flex w-[388px] max-w-[calc(100vw-24px)] flex-col overflow-hidden rounded-3xl border border-[var(--hairline)] bg-[var(--bg-surface)]/95 text-[var(--text-primary)] shadow-2xl backdrop-blur-sm"
     >
-      <div className="sticky top-0 z-10 flex items-center justify-between gap-3 bg-[var(--bg-surface)]/95 px-4 pb-3 pt-4 backdrop-blur-sm">
+      <div className="flex shrink-0 items-center justify-between gap-3 px-4 pb-3 pt-4">
         <div className="flex min-w-0 items-center gap-3">
           <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[var(--bg-elevated)] text-[var(--text-primary)]">
             <ScanSearch className="h-4.5 w-4.5" strokeWidth={1.75} />
@@ -563,77 +542,55 @@ export default function AerialScanner({
         </button>
       </div>
 
-      <div className="flex flex-col gap-3 px-4 pb-4">
-        {/* Input mode switcher */}
-        <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-1.5">
-            <button
-              type="button"
-              onClick={handleBackToVideo}
-              aria-pressed={inputMode === "video"}
-              className={`inline-flex h-9 items-center gap-1.5 rounded-xl px-3.5 text-[12.5px] transition-opacity hover:opacity-90 ${
-                inputMode === "video"
-                  ? "bg-[var(--accent-solid)] font-medium text-[var(--accent-solid-ink)]"
-                  : "bg-[var(--bg-elevated)]/85 text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-              }`}
-            >
-              <Video className="h-4 w-4" strokeWidth={1.75} />
-              <span>Video Feed</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => fileInputRef.current?.click()}
-              aria-pressed={inputMode === "upload"}
-              className={`inline-flex h-9 items-center gap-1.5 rounded-xl px-3.5 text-[12.5px] transition-opacity hover:opacity-90 ${
-                inputMode === "upload"
-                  ? "bg-[var(--accent-solid)] font-medium text-[var(--accent-solid-ink)]"
-                  : "bg-[var(--bg-elevated)]/85 text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-              }`}
-            >
-              <Upload className="h-4 w-4" strokeWidth={1.75} />
-              <span>Upload Photo</span>
-            </button>
-          </div>
-
-          {inputMode === "upload" && (
-            <div className="flex items-center gap-1.5">
-              <button
-                type="button"
-                onClick={() => fileInputRef.current?.click()}
-                className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-[var(--bg-elevated)] px-3 text-[12px] text-[var(--text-secondary)] transition-colors hover:text-[var(--text-primary)]"
-              >
-                <Upload className="h-3.5 w-3.5" strokeWidth={1.75} />
-                <span>Replace</span>
-              </button>
-              <button
-                type="button"
-                onClick={handleBackToVideo}
-                className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-[var(--bg-elevated)] px-3 text-[12px] text-[var(--text-secondary)] transition-colors hover:text-[var(--text-primary)]"
-              >
-                <ArrowLeft className="h-3.5 w-3.5" strokeWidth={1.75} />
-                <span>Back to Video</span>
-              </button>
-            </div>
-          )}
-
-          <input
-            ref={fileInputRef}
-            type="file"
-            accept="image/jpeg,image/png,image/webp,image/heic,image/heif"
-            onChange={handleFileChange}
-            className="hidden"
-          />
+      {/* Mode switcher stays fixed; only content below scrolls */}
+      <div className="shrink-0 px-4 pb-3">
+        <div className="grid grid-cols-2 gap-1.5">
+          <button
+            type="button"
+            onClick={handleBackToVideo}
+            aria-pressed={inputMode === "video"}
+            className={`inline-flex h-9 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl px-3 text-[13px] transition-opacity hover:opacity-90 ${
+              inputMode === "video"
+                ? "bg-[var(--accent-solid)] font-medium text-[var(--accent-solid-ink)]"
+                : "bg-[var(--bg-elevated)]/85 text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+            }`}
+          >
+            <Video className="h-4 w-4 shrink-0" strokeWidth={1.75} />
+            <span>Video Feed</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => fileInputRef.current?.click()}
+            aria-pressed={inputMode === "upload"}
+            className={`inline-flex h-9 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl px-3 text-[13px] transition-opacity hover:opacity-90 ${
+              inputMode === "upload"
+                ? "bg-[var(--accent-solid)] font-medium text-[var(--accent-solid-ink)]"
+                : "bg-[var(--bg-elevated)]/85 text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+            }`}
+          >
+            <Upload className="h-4 w-4 shrink-0" strokeWidth={1.75} />
+            <span>Upload Photo</span>
+          </button>
         </div>
+        <input
+          ref={fileInputRef}
+          type="file"
+          accept="image/jpeg,image/png,image/webp,image/heic,image/heif"
+          onChange={handleFileChange}
+          className="hidden"
+        />
+      </div>
 
+      <div className="aquagrid-scroll flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-4 pb-4 [&>*]:shrink-0">
         {/* Media stage */}
-        <div className="relative overflow-hidden rounded-2xl bg-black/85 ring-1 ring-[var(--hairline)]">
+        <div className="relative overflow-hidden rounded-2xl bg-[var(--bg-elevated)]/45 ring-1 ring-[var(--hairline)]">
           {capturedUrl ? (
-            <div className="relative w-full">
+            <div className="relative mx-auto w-fit max-w-full">
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img
                 src={capturedUrl}
                 alt="Captured aerial frame"
-                className="block max-h-[250px] w-full bg-black/85 object-contain"
+                className="block max-h-[210px] w-auto max-w-full"
               />
 
               {/* Percentage-positioned bounding-box overlays from 0-1000 [ymin, xmin, ymax, xmax] */}
@@ -661,19 +618,20 @@ export default function AerialScanner({
                     }}
                   >
                     <span
-                      className="absolute left-0 inline-flex items-center gap-1 whitespace-nowrap rounded-md bg-[#111518]/90 px-1.5 py-0.5 text-[10px] font-medium leading-none tabular-nums text-white"
-                      style={
-                        labelInside
-                          ? { top: 2 }
-                          : { top: -18 }
-                      }
+                      className="absolute inline-flex items-center gap-1 whitespace-nowrap rounded-md bg-[#111518]/90 px-1.5 py-0.5 text-[10px] font-medium leading-none tabular-nums text-white"
+                      style={{
+                        top: labelInside ? 2 : -18,
+                        ...(xmin > 620
+                          ? { right: 0, left: "auto" as const }
+                          : { left: 0 }),
+                      }}
                     >
                       <span
                         className="h-1.5 w-1.5 rounded-full"
                         style={{ backgroundColor: style.color }}
                       />
                       {style.tag}
-                      {det.count > 1 ? ` ×${det.count}` : ""} {confPct}%
+                      {det.count > 1 ? ` ×${det.count}` : ""} · {confPct}%
                     </span>
                   </div>
                 );
@@ -694,21 +652,16 @@ export default function AerialScanner({
           ) : inputMode === "upload" ? (
             <div className="relative flex min-h-[210px] w-full flex-col items-center justify-center bg-[var(--bg-elevated)]/50">
               {uploadedUrl && !uploadError ? (
-                <>
+                <div className="relative mx-auto w-fit max-w-full">
                   {/* eslint-disable-next-line @next/next/no-img-element */}
                   <img
                     ref={uploadImgRef}
                     src={uploadedUrl}
                     alt={uploadedName ?? "Uploaded flood photo"}
                     onError={handleUploadImgError}
-                    className="block max-h-[250px] w-full object-contain"
+                    className="block max-h-[210px] w-auto max-w-full"
                   />
-                  {uploadedName && (
-                    <div className="w-full truncate bg-[var(--bg-surface)]/90 px-3 py-1.5 font-mono text-[10.5px] text-[var(--text-muted)]">
-                      {uploadedName}
-                    </div>
-                  )}
-                </>
+                </div>
               ) : (
                 <button
                   type="button"
@@ -754,6 +707,22 @@ export default function AerialScanner({
           )}
         </div>
 
+        {inputMode === "upload" && uploadedUrl && !capturedUrl && (
+          <div className="flex items-center justify-between gap-2">
+            <span className="min-w-0 truncate font-mono text-[11px] text-[var(--text-muted)]">
+              {uploadedName ?? "Uploaded photo"}
+            </span>
+            <button
+              type="button"
+              onClick={() => fileInputRef.current?.click()}
+              className="inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl bg-[var(--bg-elevated)] px-3 text-[12px] text-[var(--text-secondary)] transition-colors hover:text-[var(--text-primary)]"
+            >
+              <Upload className="h-3.5 w-3.5" strokeWidth={1.75} />
+              <span>Replace</span>
+            </button>
+          </div>
+        )}
+
         {/* Inline errors */}
         {(uploadError || analyzeError || pinError) && (
           <div className="flex items-start gap-2 rounded-xl bg-[#EF5350]/12 px-3.5 py-3 text-[12.5px] leading-snug text-[#EF5350]">
@@ -792,7 +761,7 @@ export default function AerialScanner({
               </>
             )}
           </button>
-        ) : (
+        ) : !analysis ? (
           <button
             type="button"
             onClick={handleClearRescan}
@@ -802,7 +771,7 @@ export default function AerialScanner({
             <RotateCcw className="h-4 w-4" strokeWidth={1.75} />
             <span>Clear / Re-scan</span>
           </button>
-        )}
+        ) : null}
 
         {/* Detection summary & pin controls */}
         {analysis && severity && (
@@ -816,7 +785,14 @@ export default function AerialScanner({
                   />
                   {severity.label}
                 </span>
-                <span className="inline-flex items-center gap-1.5 text-[12px] text-[var(--text-muted)]">
+                <span
+                  className="inline-flex items-center gap-1.5 text-[12px] text-[var(--text-muted)]"
+                  title={
+                    analysis.aiSource === "gemini"
+                      ? "Analyzed live by Gemini Vision"
+                      : "Gemini unreachable — calibrated fallback shown. Check server logs for [analyze-frame]."
+                  }
+                >
                   <Sparkles className="h-3.5 w-3.5" strokeWidth={1.75} />
                   {analysis.aiSource === "gemini" ? "Gemini" : "Fallback"}
                 </span>
@@ -893,40 +869,25 @@ export default function AerialScanner({
               )}
             </div>
 
-            {/* Anchor selector */}
-            <div>
-              <p className="mb-2 text-[12px] text-[var(--text-secondary)]">
-                Pin location
-              </p>
-              <div className="flex gap-1.5">
-                {ANCHOR_PRESETS.map((preset) => {
-                  const active = preset.id === anchorId;
-                  const shortLabel = preset.label
-                    .replace(" Surma Bank", "")
-                    .replace(" Bazar", "")
-                    .replace(" Town", "");
-                  return (
-                    <button
-                      key={preset.id}
-                      type="button"
-                      onClick={() => setAnchorId(preset.id)}
-                      aria-pressed={active}
-                      title={preset.label}
-                      className={`h-9 flex-1 rounded-xl px-2 text-[12.5px] transition-opacity hover:opacity-90 ${
-                        active
-                          ? "bg-[var(--accent-solid)] font-medium text-[var(--accent-solid-ink)]"
-                          : "bg-[var(--bg-elevated)]/85 text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-                      }`}
-                    >
-                      {shortLabel}
-                    </button>
-                  );
-                })}
+            {/* Single fixed pin location */}
+            <div className="rounded-2xl bg-[var(--bg-elevated)]/70 px-3.5 py-3">
+              <div className="flex items-center gap-2">
+                <MapPinPlus
+                  className="h-4 w-4 shrink-0 text-[var(--text-secondary)]"
+                  strokeWidth={1.75}
+                />
+                <div className="min-w-0">
+                  <p className="text-[13px] font-medium leading-tight">
+                    {AERIAL_PIN.label}
+                  </p>
+                  <p className="mt-0.5 text-[11.5px] leading-tight text-[var(--text-muted)]">
+                    {AERIAL_PIN.subLabel}
+                  </p>
+                </div>
               </div>
-              <p className="mt-2 font-mono text-[11px] tabular-nums text-[var(--text-muted)]">
-                {selectedAnchor.label} ·{" "}
-                {selectedAnchor.coordinates[1].toFixed(5)}° N,{" "}
-                {selectedAnchor.coordinates[0].toFixed(5)}° E
+              <p className="mt-2 font-mono text-[11px] tabular-nums text-[var(--text-secondary)]">
+                {AERIAL_PIN.coordinates[1].toFixed(5)}° N,{" "}
+                {AERIAL_PIN.coordinates[0].toFixed(5)}° E
               </p>
             </div>
 
