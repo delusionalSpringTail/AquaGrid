@@ -1,14 +1,22 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type FormEvent,
+} from "react";
 import Link from "next/link";
 import {
   AlertTriangle,
   ArrowLeft,
+  Check,
   CheckCircle2,
   CloudOff,
+  Contrast,
+  Crosshair,
   Loader2,
-  LocateFixed,
   MapPin,
   Mic,
   MicOff,
@@ -16,15 +24,13 @@ import {
   Plus,
   RefreshCw,
   Send,
-  ShieldAlert,
   Sparkles,
-  Wifi,
-  WifiOff,
+  Waves,
 } from "lucide-react";
-import { ANCHORS } from "@/lib/corridor-data";
 import type { AiSource, PriorityLevel, SosAlert } from "@/lib/types";
 
 const OFFLINE_QUEUE_KEY = "aquagrid_offline_sos";
+const THEME_KEY = "aquagrid_theme";
 
 const EMERGENCY_CHIPS = [
   "ছাদে আটকে আছি",
@@ -34,38 +40,6 @@ const EMERGENCY_CHIPS = [
   "নৌকা দরকার",
   "Bus / vehicle stranded",
 ] as const;
-
-interface CorridorPreset {
-  id: string;
-  label: string;
-  subLabel: string;
-  coordinates: [number, number]; // [lng, lat]
-  areaLabel: string;
-}
-
-const CORRIDOR_PRESETS: CorridorPreset[] = [
-  {
-    id: "sylhet-surma-bank",
-    label: "Sylhet Surma Bank",
-    subLabel: "Keane Bridge",
-    coordinates: ANCHORS.keaneBridge,
-    areaLabel: "Sylhet Surma Bank (Keane Bridge)",
-  },
-  {
-    id: "chhatak-bazar",
-    label: "Chhatak Bazar",
-    subLabel: "River Depot",
-    coordinates: ANCHORS.chhatakBazar,
-    areaLabel: "Chhatak Bazar, Sunamganj",
-  },
-  {
-    id: "sunamganj-town",
-    label: "Sunamganj Town",
-    subLabel: "Elevated Hub",
-    coordinates: ANCHORS.sunamganjTown,
-    areaLabel: "Sunamganj Town",
-  },
-];
 
 interface QueuedSosPayload {
   id: string;
@@ -80,7 +54,15 @@ interface QueuedSosPayload {
   source: "citizen";
 }
 
+interface GpsFix {
+  lng: number;
+  lat: number;
+  accuracy: number | null;
+  capturedAt: Date;
+}
+
 type SpeechLocale = "bn-BD" | "en-US";
+type Theme = "dark" | "light";
 
 interface SpeechRecognitionAlternativeLike {
   transcript: string;
@@ -169,34 +151,17 @@ function writeOfflineQueue(items: QueuedSosPayload[]): void {
   }
 }
 
-function priorityStyle(priority: PriorityLevel): {
-  badge: string;
-  bar: string;
-  border: string;
+function priorityMeta(priority: PriorityLevel): {
+  label: string;
+  color: string;
 } {
-  if (priority === "CRITICAL") {
-    return {
-      badge: "bg-[#EF4444]/15 text-[#EF4444] border-[#EF4444]/40",
-      bar: "bg-[#EF4444]",
-      border: "border-[#EF4444]/35",
-    };
-  }
-  if (priority === "HIGH") {
-    return {
-      badge: "bg-[#F59E0B]/15 text-[#F59E0B] border-[#F59E0B]/40",
-      bar: "bg-[#F59E0B]",
-      border: "border-[#F59E0B]/35",
-    };
-  }
-  return {
-    badge: "bg-[#22D3EE]/15 text-[#22D3EE] border-[#22D3EE]/40",
-    bar: "bg-[#22D3EE]",
-    border: "border-[#22D3EE]/35",
-  };
+  if (priority === "CRITICAL") return { label: "Critical", color: "#EF5350" };
+  if (priority === "HIGH") return { label: "High", color: "#F59E0B" };
+  return { label: "Monitor", color: "#3DD68C" };
 }
 
 function aiSourceLabel(aiSource: AiSource): string {
-  return aiSource === "gemini" ? "Gemini" : "Rule Fallback";
+  return aiSource === "gemini" ? "Gemini" : "Rule";
 }
 
 function formatCoord(value: number, pos: string, neg: string): string {
@@ -204,7 +169,17 @@ function formatCoord(value: number, pos: string, neg: string): string {
   return `${Math.abs(value).toFixed(5)}° ${dir}`;
 }
 
+function joinSpoken(base: string, spoken: string): string {
+  const clean = spoken.trim();
+  if (!clean) return base;
+  if (!base) return clean;
+  return `${base}${/\s$/.test(base) ? "" : " "}${clean}`;
+}
+
 export default function CitizenSosPage() {
+  // Theme (shared with the dashboard via aquagrid_theme)
+  const [theme, setTheme] = useState<Theme>("dark");
+
   // Connection & offline queue
   const [isOnline, setIsOnline] = useState<boolean>(true);
   const [queue, setQueue] = useState<QueuedSosPayload[]>([]);
@@ -217,24 +192,22 @@ export default function CitizenSosPage() {
   const [name, setName] = useState<string>("");
   const [phone, setPhone] = useState<string>("");
 
-  // Location state (defaults to Sylhet Surma Bank anchor)
-  const [coords, setCoords] = useState<[number, number]>(ANCHORS.keaneBridge);
-  const [areaLabel, setAreaLabel] = useState<string>(
-    CORRIDOR_PRESETS[0].areaLabel
-  );
-  const [selectedPresetId, setSelectedPresetId] = useState<string | null>(
-    CORRIDOR_PRESETS[0].id
-  );
+  // Location state: GPS only, nothing pre-populated
+  const [gpsFix, setGpsFix] = useState<GpsFix | null>(null);
   const [gpsLoading, setGpsLoading] = useState<boolean>(false);
-  const [gpsStatus, setGpsStatus] = useState<string | null>(null);
   const [gpsError, setGpsError] = useState<string | null>(null);
 
   // Voice-to-text state
   const [speechSupported, setSpeechSupported] = useState<boolean>(false);
   const [speechLocale, setSpeechLocale] = useState<SpeechLocale>("bn-BD");
   const [isListening, setIsListening] = useState<boolean>(false);
+  const [interimTranscript, setInterimTranscript] = useState<string>("");
   const [speechError, setSpeechError] = useState<string | null>(null);
+  const [speechNotice, setSpeechNotice] = useState<string | null>(null);
   const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
+  const baseMessageRef = useRef<string>("");
+  const finalTranscriptRef = useRef<string>("");
+  const processedFinalRef = useRef<Set<number>>(new Set());
 
   // Submission & receipt state
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
@@ -337,8 +310,11 @@ export default function CitizenSosPage() {
     }
   }, [postSosPayload]);
 
-  // Initial client-side hydration: online status, queue, speech recognition check
+  // Initial client-side hydration: theme, online status, queue, speech check
   useEffect(() => {
+    setTheme(
+      document.documentElement.dataset.theme === "light" ? "light" : "dark"
+    );
     setIsOnline(navigator.onLine);
     setQueue(readOfflineQueue());
     setSpeechSupported(getSpeechConstructor() !== null);
@@ -347,7 +323,6 @@ export default function CitizenSosPage() {
       setIsOnline(true);
       void flushOfflineQueue();
     };
-
     const handleOffline = () => {
       setIsOnline(false);
     };
@@ -376,6 +351,17 @@ export default function CitizenSosPage() {
     return () => window.clearTimeout(timer);
   }, [syncNotice]);
 
+  const handleToggleTheme = () => {
+    const next: Theme = theme === "dark" ? "light" : "dark";
+    setTheme(next);
+    document.documentElement.dataset.theme = next;
+    try {
+      window.localStorage.setItem(THEME_KEY, next);
+    } catch {
+      // Theme still applies for this session
+    }
+  };
+
   const handleChipToggle = (chip: string) => {
     setSubmitError(null);
     setMessage((prev) => {
@@ -389,33 +375,21 @@ export default function CitizenSosPage() {
     setHeadcount((prev) => Math.min(100, Math.max(1, prev + delta)));
   };
 
-  const handlePresetSelect = (preset: CorridorPreset) => {
-    setCoords(preset.coordinates);
-    setAreaLabel(preset.areaLabel);
-    setSelectedPresetId(preset.id);
-    setGpsError(null);
-    setGpsStatus(`Preset selected: ${preset.label}`);
-  };
-
   const handleUseGps = () => {
     setGpsError(null);
-    setGpsStatus(null);
 
     if (typeof window === "undefined") return;
 
-    const isLocalhost =
-      window.location.hostname === "localhost" ||
-      window.location.hostname === "127.0.0.1";
-    if (!window.isSecureContext && !isLocalhost) {
+    if (!window.isSecureContext) {
       setGpsError(
-        "GPS requires HTTPS on mobile browsers. Tap a corridor preset below instead."
+        "GPS needs a secure (HTTPS) page. Open this page over HTTPS, then tap Retry GPS."
       );
       return;
     }
 
-    if (!("geolocation" in navigator)) {
+    if (!("geolocation" in navigator) || !navigator.geolocation) {
       setGpsError(
-        "Geolocation is not supported on this device. Tap a corridor preset below."
+        "This browser does not support GPS location. Try a recent Chrome, Edge, or Safari."
       );
       return;
     }
@@ -423,40 +397,45 @@ export default function CitizenSosPage() {
     setGpsLoading(true);
     navigator.geolocation.getCurrentPosition(
       (position) => {
-        const lng = Number(position.coords.longitude.toFixed(5));
-        const lat = Number(position.coords.latitude.toFixed(5));
-        const acc = Math.round(position.coords.accuracy);
-        setCoords([lng, lat]);
-        setAreaLabel("GPS Device Location");
-        setSelectedPresetId(null);
-        setGpsStatus(`GPS locked (±${acc}m accuracy)`);
+        setGpsFix({
+          lng: Number(position.coords.longitude.toFixed(5)),
+          lat: Number(position.coords.latitude.toFixed(5)),
+          accuracy:
+            typeof position.coords.accuracy === "number"
+              ? position.coords.accuracy
+              : null,
+          capturedAt: new Date(position.timestamp || Date.now()),
+        });
+        setGpsError(null);
         setGpsLoading(false);
       },
       (err) => {
         setGpsLoading(false);
         if (err.code === err.PERMISSION_DENIED) {
           setGpsError(
-            "Location permission denied. Enable GPS or choose a corridor preset below."
+            "Location permission was denied. Allow Location for this site in your browser settings, then tap Retry GPS."
           );
         } else if (err.code === err.POSITION_UNAVAILABLE) {
           setGpsError(
-            "GPS signal unavailable. Please select the nearest corridor preset below."
+            "GPS signal was not found. Move near a window or outdoors, then tap Retry GPS."
+          );
+        } else if (err.code === err.TIMEOUT) {
+          setGpsError(
+            "GPS took too long to respond. Check that device location is on, then tap Retry GPS."
           );
         } else {
-          setGpsError(
-            "GPS request timed out. Try again or tap a corridor preset below."
-          );
+          setGpsError("GPS failed. Tap Retry GPS to try again.");
         }
       },
       {
         enableHighAccuracy: true,
-        timeout: 12000,
-        maximumAge: 10000,
+        timeout: 15000,
+        maximumAge: 0,
       }
     );
   };
 
-  const stopListening = () => {
+  const stopListening = useCallback(() => {
     if (recognitionRef.current) {
       try {
         recognitionRef.current.stop();
@@ -465,28 +444,68 @@ export default function CitizenSosPage() {
       }
     }
     setIsListening(false);
+    setInterimTranscript("");
+  }, []);
+
+  const handleSelectLocale = (locale: SpeechLocale) => {
+    if (locale === speechLocale) return;
+    if (isListening) {
+      stopListening();
+      setSpeechNotice(
+        locale === "en-US"
+          ? "Switched to English — tap the mic to speak."
+          : "বাংলায় বদলানো হয়েছে — বলতে মাইকে চাপ দিন।"
+      );
+    }
+    setSpeechLocale(locale);
+    setSpeechError(null);
   };
 
   const handleToggleMic = () => {
     setSpeechError(null);
+    setSpeechNotice(null);
 
     if (isListening) {
       stopListening();
       return;
     }
 
+    if (!navigator.onLine) {
+      setSpeechError(
+        "Voice input requires internet. Reconnect, or type your message."
+      );
+      return;
+    }
+
     const SpeechCtor = getSpeechConstructor();
     if (!SpeechCtor) {
       setSpeechSupported(false);
+      setSpeechError(
+        "Voice input is not supported in this browser — use Chrome, or your keyboard's voice mic."
+      );
       return;
+    }
+
+    // Never run two sessions at once
+    if (recognitionRef.current) {
+      try {
+        recognitionRef.current.abort();
+      } catch {
+        // Ignore abort errors
+      }
+      recognitionRef.current = null;
     }
 
     try {
       const recognition = new SpeechCtor();
       recognition.lang = speechLocale;
       recognition.continuous = false;
-      recognition.interimResults = false;
+      recognition.interimResults = true;
       recognition.maxAlternatives = 1;
+
+      baseMessageRef.current = message;
+      finalTranscriptRef.current = "";
+      processedFinalRef.current = new Set();
 
       recognition.onstart = () => {
         setIsListening(true);
@@ -494,47 +513,80 @@ export default function CitizenSosPage() {
       };
 
       recognition.onresult = (event) => {
-        let transcript = "";
+        let interim = "";
         for (let i = event.resultIndex; i < event.results.length; i += 1) {
           const result = event.results[i];
-          if (result && result[0] && result[0].transcript) {
-            transcript += result[0].transcript;
+          const transcript = result?.[0]?.transcript ?? "";
+          if (!transcript) continue;
+          if (result.isFinal) {
+            // Mobile Chrome can re-deliver cumulative finals; each result
+            // index is committed exactly once so words never duplicate.
+            if (processedFinalRef.current.has(i)) continue;
+            processedFinalRef.current.add(i);
+            finalTranscriptRef.current = joinSpoken(
+              finalTranscriptRef.current,
+              transcript
+            );
+          } else {
+            interim = joinSpoken(interim, transcript);
           }
         }
-        const cleaned = transcript.trim();
-        if (cleaned) {
-          setMessage((prev) => {
-            const trimmed = prev.trim();
-            return trimmed.length === 0 ? cleaned : `${trimmed} ${cleaned}`;
-          });
+        setInterimTranscript(interim);
+        if (finalTranscriptRef.current) {
+          setMessage(
+            joinSpoken(baseMessageRef.current, finalTranscriptRef.current)
+          );
+          setSubmitError(null);
         }
       };
 
       recognition.onerror = (event) => {
         setIsListening(false);
-        if (event.error === "not-allowed") {
-          setSpeechError("Microphone permission denied.");
+        setInterimTranscript("");
+        if (event.error === "aborted") {
+          // User cancelled or switched language; stay silent
+          return;
+        }
+        if (
+          event.error === "not-allowed" ||
+          event.error === "service-not-allowed"
+        ) {
+          setSpeechError(
+            "Microphone permission was denied. Allow the microphone in your browser settings, then tap the mic again. Some privacy browsers (like Brave) block built-in voice input."
+          );
         } else if (event.error === "network") {
-          setSpeechError("Voice recognition needs a network connection.");
+          setSpeechError(
+            "The browser's speech service could not be reached. This happens offline, on restricted networks, or in Brave — try Chrome or Edge, or use your phone keyboard's Bangla/English voice mic."
+          );
+        } else if (event.error === "audio-capture") {
+          setSpeechError("No microphone detected on this device.");
+        } else if (event.error === "no-speech") {
+          setSpeechError(
+            "Didn't catch anything — try speaking closer to the mic."
+          );
         } else if (event.error === "language-not-supported") {
           setSpeechError(
-            `${speechLocale} voice input is not supported on this browser.`
+            "This browser does not support voice input for the selected language."
           );
-        } else if (event.error !== "no-speech" && event.error !== "aborted") {
+        } else {
           setSpeechError("Voice input stopped unexpectedly. Please type instead.");
         }
       };
 
       recognition.onend = () => {
         setIsListening(false);
-        recognitionRef.current = null;
+        setInterimTranscript("");
+        if (recognitionRef.current === recognition) {
+          recognitionRef.current = null;
+        }
       };
 
       recognitionRef.current = recognition;
       recognition.start();
     } catch {
       setIsListening(false);
-      setSpeechError("Could not start microphone. Please type your message.");
+      setInterimTranscript("");
+      setSpeechError("Could not start the microphone. Please type your message.");
     }
   };
 
@@ -555,7 +607,14 @@ export default function CitizenSosPage() {
     );
   };
 
-  const handleSubmit = async (e: React.FormEvent) => {
+  const canSend = message.trim().length > 0 && gpsFix !== null && !isSubmitting;
+  const sendHint = !message.trim()
+    ? "Describe your emergency or tap a quick tag above."
+    : !gpsFix
+      ? "Capture your GPS location to enable Send SOS."
+      : null;
+
+  const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
     setSubmitError(null);
     setSyncNotice(null);
@@ -564,7 +623,11 @@ export default function CitizenSosPage() {
 
     const trimmedMsg = message.trim();
     if (!trimmedMsg) {
-      setSubmitError("Describe your emergency or tap a quick chip above.");
+      setSubmitError("Describe your emergency or tap a quick tag above.");
+      return;
+    }
+    if (!gpsFix) {
+      setSubmitError("Capture your GPS location before sending.");
       return;
     }
 
@@ -573,9 +636,9 @@ export default function CitizenSosPage() {
       phone: phone.trim() || undefined,
       message: trimmedMsg,
       headcount,
-      lng: coords[0],
-      lat: coords[1],
-      areaLabel,
+      lng: gpsFix.lng,
+      lat: gpsFix.lat,
+      areaLabel: "Live GPS position",
       source: "citizen",
     };
 
@@ -607,72 +670,74 @@ export default function CitizenSosPage() {
     setHeadcount(1);
     setSubmitError(null);
     setSpeechError(null);
+    setSpeechNotice(null);
   };
 
+  const receiptPriority = receipt ? priorityMeta(receipt.priority) : null;
+  const ringCircumference = 2 * Math.PI * 30;
+  const ringFraction = receipt
+    ? Math.min(1, Math.max(0, receipt.urgencyScore / 100))
+    : 0;
+
   return (
-    <div className="min-h-screen bg-[#050A12] text-[#F1F5F9]">
-      {/* Slim Header */}
-      <header className="sticky top-0 z-30 border-b border-slate-400/15 bg-[#0A111D]/92 backdrop-blur-sm">
-        <div className="mx-auto flex h-12 max-w-md items-center justify-between gap-2 px-3">
-          <div className="flex items-center gap-2">
-            <span className="flex h-6 w-6 items-center justify-center rounded border border-[#EF4444]/40 bg-[#EF4444]/15">
-              <ShieldAlert
-                className="h-3.5 w-3.5 text-[#EF4444]"
-                strokeWidth={1.75}
-              />
+    <div className="min-h-screen bg-[var(--bg-canvas)] text-[var(--text-primary)]">
+      <header className="sticky top-0 z-30 bg-[var(--bg-canvas)]/90 backdrop-blur-sm">
+        <div className="mx-auto flex h-14 w-full max-w-md items-center justify-between gap-2 px-4">
+          <div className="flex items-center gap-2.5">
+            <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-[var(--bg-elevated)] text-[var(--text-primary)]">
+              <Waves className="h-4.5 w-4.5" strokeWidth={1.75} />
             </span>
-            <span className="text-sm font-semibold tracking-tight text-[#F1F5F9]">
+            <span className="text-[15px] font-medium tracking-tight">
               AquaGrid
             </span>
-            <span className="rounded border border-[#EF4444]/30 bg-[#EF4444]/10 px-1.5 py-0.5 font-mono text-[10px] font-medium uppercase tracking-[0.08em] text-[#EF4444]">
-              SOS
+            <span className="inline-flex items-center gap-1.5 rounded-full bg-[var(--bg-elevated)] px-2.5 py-1 text-[11px] text-[var(--text-secondary)]">
+              <span
+                className="h-1.5 w-1.5 rounded-full"
+                style={{ backgroundColor: isOnline ? "#3DD68C" : "#F59E0B" }}
+              />
+              {isOnline ? "Online" : "Offline"}
             </span>
           </div>
 
           <div className="flex items-center gap-2">
-            <span
-              className={`inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[10px] font-medium uppercase tracking-[0.08em] ${
-                isOnline
-                  ? "border-[#10B981]/35 bg-[#10B981]/10 text-[#10B981]"
-                  : "border-[#F59E0B]/40 bg-[#F59E0B]/15 text-[#F59E0B]"
-              }`}
+            <button
+              type="button"
+              onClick={handleToggleTheme}
+              aria-label={
+                theme === "dark"
+                  ? "Switch to light theme"
+                  : "Switch to dark theme"
+              }
+              className="flex h-10 w-10 items-center justify-center rounded-xl bg-[var(--bg-elevated)] text-[var(--text-secondary)] transition-colors hover:text-[var(--text-primary)]"
             >
-              {isOnline ? (
-                <Wifi className="h-3 w-3" strokeWidth={1.75} />
-              ) : (
-                <WifiOff className="h-3 w-3" strokeWidth={1.75} />
-              )}
-              {isOnline ? "Online" : "Offline"}
-            </span>
-
+              <Contrast className="h-4.5 w-4.5" strokeWidth={1.75} />
+            </button>
             <Link
               href="/"
-              className="inline-flex min-h-[36px] items-center gap-1 rounded border border-slate-400/15 bg-[#101A2B]/80 px-2.5 text-[11px] font-medium text-[#94A3B8] transition-colors hover:border-slate-400/30 hover:text-[#F1F5F9]"
+              aria-label="Back to command map"
+              className="flex h-10 w-10 items-center justify-center rounded-xl bg-[var(--bg-elevated)] text-[var(--text-secondary)] transition-colors hover:text-[var(--text-primary)]"
             >
-              <ArrowLeft className="h-3.5 w-3.5" strokeWidth={1.75} />
-              <span>Command Map</span>
+              <ArrowLeft className="h-4.5 w-4.5" strokeWidth={1.75} />
             </Link>
           </div>
         </div>
       </header>
 
-      {/* Main Single-Column Mobile Container */}
-      <main className="mx-auto w-full max-w-md px-3 py-4 pb-10 space-y-3">
-        {/* Offline Queue Banner */}
+      <main className="mx-auto w-full max-w-md space-y-3 px-4 pb-10 pt-2">
         {queue.length > 0 && (
-          <div className="rounded-md border border-[#F59E0B]/40 bg-[#F59E0B]/10 p-3">
+          <div className="rounded-2xl bg-[#F59E0B]/12 p-4">
             <div className="flex items-center justify-between gap-3">
               <div className="flex items-start gap-2.5">
                 <CloudOff
-                  className="mt-0.5 h-4 w-4 shrink-0 text-[#F59E0B]"
+                  className="mt-0.5 h-4.5 w-4.5 shrink-0 text-[#F59E0B]"
                   strokeWidth={1.75}
                 />
                 <div>
-                  <p className="font-mono text-xs font-semibold tabular-nums text-[#F59E0B]">
-                    Queued Offline ({queue.length})
+                  <p className="text-[13px] font-medium tabular-nums text-[#F59E0B]">
+                    Queued offline ({queue.length})
                   </p>
-                  <p className="text-[11px] text-[#94A3B8]">
-                    Stored locally. Will auto-flush when online.
+                  <p className="mt-0.5 text-[12px] text-[var(--text-secondary)]">
+                    Stored on this device. Will auto-send when online.
                   </p>
                 </div>
               </div>
@@ -680,180 +745,164 @@ export default function CitizenSosPage() {
                 type="button"
                 onClick={() => void flushOfflineQueue()}
                 disabled={isFlushing || !isOnline}
-                className="inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded border border-[#F59E0B]/45 bg-[#F59E0B]/20 px-3 text-xs font-medium text-[#F59E0B] transition-colors hover:bg-[#F59E0B]/30 disabled:cursor-not-allowed disabled:opacity-50"
+                className="inline-flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-xl bg-[#F59E0B]/15 px-3.5 text-[13px] font-medium text-[#F59E0B] transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
               >
                 <RefreshCw
-                  className={`h-3.5 w-3.5 ${isFlushing ? "animate-spin" : ""}`}
+                  className={`h-4 w-4 ${isFlushing ? "animate-spin" : ""}`}
                   strokeWidth={1.75}
                 />
-                <span>{isFlushing ? "Syncing" : "Retry Now"}</span>
+                <span>{isFlushing ? "Syncing" : "Retry now"}</span>
               </button>
             </div>
           </div>
         )}
 
-        {/* Sync Confirmation Notice */}
         {syncNotice && (
-          <div className="flex items-center gap-2 rounded-md border border-[#10B981]/35 bg-[#10B981]/10 px-3 py-2.5 text-xs text-[#10B981]">
-            <CheckCircle2 className="h-4 w-4 shrink-0" strokeWidth={1.75} />
+          <div className="flex items-center gap-2 rounded-2xl bg-[#3DD68C]/12 px-4 py-3 text-[13px] text-[#3DD68C]">
+            <CheckCircle2 className="h-4.5 w-4.5 shrink-0" strokeWidth={1.75} />
             <span>{syncNotice}</span>
           </div>
         )}
 
-        {/* Receipt View (after 201 response) */}
-        {receipt ? (
-          <section className="overflow-hidden rounded-lg border border-slate-400/15 bg-[#0A111D]/92">
-            <div
-              className={`h-1 w-full ${priorityStyle(receipt.priority).bar}`}
-            />
-            <div className="space-y-4 p-4">
-              <div className="flex items-start justify-between gap-3">
-                <div className="space-y-1">
-                  <div className="flex items-center gap-1.5 text-[#10B981]">
-                    <CheckCircle2 className="h-4 w-4" strokeWidth={1.75} />
-                    <span className="text-[10px] font-semibold uppercase tracking-[0.12em]">
-                      SOS Received by Command
-                    </span>
-                  </div>
-                  <h1 className="text-base font-semibold tracking-tight text-[#F1F5F9]">
-                    Rescue Triage Confirmed
-                  </h1>
+        {receipt && receiptPriority ? (
+          <section className="rounded-2xl bg-[var(--bg-surface)] p-5">
+            <div className="flex items-start justify-between gap-4">
+              <div>
+                <div className="flex items-center gap-1.5 text-[#3DD68C]">
+                  <CheckCircle2 className="h-4 w-4" strokeWidth={1.75} />
+                  <span className="text-[12px] font-medium">
+                    SOS received by command
+                  </span>
                 </div>
-
-                <span
-                  className={`inline-flex shrink-0 items-center rounded border px-2 py-1 font-mono text-xs font-semibold tracking-wide ${
-                    priorityStyle(receipt.priority).badge
-                  }`}
-                >
-                  {receipt.priority}
-                </span>
-              </div>
-
-              {/* Metrics Strip */}
-              <div className="grid grid-cols-2 divide-x divide-slate-400/15 rounded-md border border-slate-400/15 bg-[#050A12]">
-                <div className="p-3">
-                  <p className="text-[10px] uppercase tracking-[0.12em] text-[#64748B]">
-                    Urgency Score
-                  </p>
-                  <p className="mt-1 font-mono text-xl font-semibold tabular-nums text-[#F1F5F9]">
-                    {receipt.urgencyScore}
-                    <span className="text-xs font-normal text-[#64748B]">
-                      /100
-                    </span>
-                  </p>
-                </div>
-                <div className="p-3">
-                  <p className="text-[10px] uppercase tracking-[0.12em] text-[#64748B]">
-                    Triage Engine
-                  </p>
-                  <div className="mt-1.5 flex items-center gap-1.5">
-                    <Sparkles
-                      className={`h-3.5 w-3.5 ${
-                        receipt.aiSource === "gemini"
-                          ? "text-[#22D3EE]"
-                          : "text-[#F59E0B]"
-                      }`}
-                      strokeWidth={1.75}
-                    />
-                    <span
-                      className={`text-xs font-semibold ${
-                        receipt.aiSource === "gemini"
-                          ? "text-[#22D3EE]"
-                          : "text-[#F59E0B]"
-                      }`}
-                    >
-                      {aiSourceLabel(receipt.aiSource)}
-                    </span>
-                  </div>
-                </div>
-              </div>
-
-              {/* AI Summary */}
-              <div className="space-y-1.5 border-t border-slate-400/10 pt-3">
-                <p className="text-[10px] uppercase tracking-[0.12em] text-[#64748B]">
-                  English AI Summary
-                </p>
-                <p className="text-sm leading-relaxed text-[#F1F5F9]">
-                  {receipt.summary}
-                </p>
-              </div>
-
-              {/* Needs Chips */}
-              {receipt.needs.length > 0 && (
-                <div className="space-y-1.5">
-                  <p className="text-[10px] uppercase tracking-[0.12em] text-[#64748B]">
-                    Identified Needs
-                  </p>
-                  <div className="flex flex-wrap gap-1.5">
-                    {receipt.needs.map((need) => (
-                      <span
-                        key={need}
-                        className="rounded border border-[#22D3EE]/30 bg-[#22D3EE]/10 px-2 py-1 text-[11px] font-medium uppercase tracking-[0.06em] text-[#22D3EE]"
-                      >
-                        {need}
-                      </span>
-                    ))}
-                  </div>
-                </div>
-              )}
-
-              {/* Submitted Coordinates */}
-              <div className="rounded-md border border-slate-400/15 bg-[#050A12] p-3">
-                <div className="flex items-center gap-1.5 text-[10px] uppercase tracking-[0.12em] text-[#64748B]">
-                  <MapPin
-                    className="h-3.5 w-3.5 text-[#22D3EE]"
-                    strokeWidth={1.75}
+                <h1 className="mt-2 text-[20px] font-normal leading-tight tracking-tight">
+                  Rescue triage{" "}
+                  <span className="font-light text-[var(--text-secondary)]">
+                    confirmed
+                  </span>
+                </h1>
+                <p className="mt-2 inline-flex items-center gap-1.5 text-[12.5px] text-[var(--text-secondary)]">
+                  <span
+                    className="h-1.5 w-1.5 rounded-full"
+                    style={{ backgroundColor: receiptPriority.color }}
                   />
-                  <span>Submitted Location</span>
-                </div>
-                <p className="mt-1 text-xs font-medium text-[#F1F5F9]">
-                  {receipt.areaLabel}
-                </p>
-                <p className="mt-0.5 font-mono text-xs tabular-nums text-[#22D3EE]">
-                  {formatCoord(receipt.location.coordinates[1], "N", "S")},{" "}
-                  {formatCoord(receipt.location.coordinates[0], "E", "W")}
-                </p>
-                <p className="mt-1 font-mono text-[11px] tabular-nums text-[#64748B]">
-                  People: {receipt.headcount} · Ref: {receipt._id.slice(0, 12)}
+                  {receiptPriority.label}
                 </p>
               </div>
 
-              <div className="flex flex-col gap-2 pt-1">
-                <button
-                  type="button"
-                  onClick={handleResetReceipt}
-                  className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-md border border-slate-400/20 bg-[#101A2B] px-4 text-sm font-medium text-[#F1F5F9] transition-colors hover:border-slate-400/35 hover:bg-[#101A2B]/80"
-                >
-                  <Send className="h-4 w-4 text-[#22D3EE]" strokeWidth={1.75} />
-                  <span>Send Another SOS</span>
-                </button>
-                <Link
-                  href="/"
-                  className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-md border border-slate-400/15 px-4 text-xs font-medium text-[#94A3B8] transition-colors hover:text-[#F1F5F9]"
-                >
-                  <ArrowLeft className="h-3.5 w-3.5" strokeWidth={1.75} />
-                  <span>Return to Command Map</span>
-                </Link>
+              <div className="relative h-[72px] w-[72px] shrink-0">
+                <svg viewBox="0 0 72 72" className="h-full w-full -rotate-90">
+                  <circle
+                    cx="36"
+                    cy="36"
+                    r="30"
+                    fill="none"
+                    stroke="var(--bg-elevated)"
+                    strokeWidth="5"
+                  />
+                  <circle
+                    cx="36"
+                    cy="36"
+                    r="30"
+                    fill="none"
+                    stroke={receiptPriority.color}
+                    strokeWidth="5"
+                    strokeLinecap="round"
+                    strokeDasharray={`${ringFraction * ringCircumference} ${ringCircumference}`}
+                  />
+                </svg>
+                <div className="absolute inset-0 flex flex-col items-center justify-center">
+                  <span className="text-[18px] font-light leading-none tabular-nums">
+                    {receipt.urgencyScore}
+                  </span>
+                  <span className="mt-0.5 text-[9px] text-[var(--text-muted)]">
+                    urgency
+                  </span>
+                </div>
               </div>
+            </div>
+
+            <div className="mt-5 space-y-1.5">
+              <p className="text-[12px] text-[var(--text-secondary)]">
+                Summary
+              </p>
+              <p className="font-bangla text-[15px] leading-relaxed">
+                {receipt.summary}
+              </p>
+              <p className="inline-flex items-center gap-1 text-[11.5px] text-[var(--text-muted)]">
+                <Sparkles className="h-3.5 w-3.5" strokeWidth={1.75} />
+                Triage source: {aiSourceLabel(receipt.aiSource)}
+              </p>
+            </div>
+
+            {receipt.needs.length > 0 && (
+              <div className="mt-4 flex flex-wrap gap-1.5">
+                {receipt.needs.map((need) => (
+                  <span
+                    key={need}
+                    className="rounded-full bg-[var(--bg-elevated)] px-3 py-1.5 text-[12px] text-[var(--text-secondary)]"
+                  >
+                    {need}
+                  </span>
+                ))}
+              </div>
+            )}
+
+            <div className="mt-5 rounded-2xl bg-[var(--bg-elevated)]/70 p-4">
+              <div className="flex items-center gap-1.5 text-[12px] text-[var(--text-secondary)]">
+                <MapPin className="h-4 w-4" strokeWidth={1.75} />
+                <span>Submitted location</span>
+              </div>
+              <p className="mt-1.5 text-[13.5px] font-medium">
+                {receipt.areaLabel}
+              </p>
+              <p className="mt-0.5 font-mono text-[12px] tabular-nums text-[var(--text-secondary)]">
+                {formatCoord(receipt.location.coordinates[1], "N", "S")},{" "}
+                {formatCoord(receipt.location.coordinates[0], "E", "W")}
+              </p>
+              <p className="mt-1.5 text-[12px] tabular-nums text-[var(--text-muted)]">
+                People: {receipt.headcount} · Ref:{" "}
+                <span className="font-mono">{receipt._id.slice(0, 12)}</span>
+              </p>
+            </div>
+
+            <div className="mt-5 flex flex-col gap-2.5">
+              <button
+                type="button"
+                onClick={handleResetReceipt}
+                className="inline-flex min-h-[48px] w-full items-center justify-center gap-2 rounded-xl bg-[var(--accent-solid)] px-4 text-[14px] font-medium text-[var(--accent-solid-ink)] transition-opacity hover:opacity-90"
+              >
+                <Send className="h-4 w-4" strokeWidth={1.75} />
+                <span>Send another SOS</span>
+              </button>
+              <Link
+                href="/"
+                className="inline-flex min-h-[48px] w-full items-center justify-center gap-2 rounded-xl bg-[var(--bg-elevated)] px-4 text-[13.5px] font-medium text-[var(--text-primary)] transition-opacity hover:opacity-90"
+              >
+                <ArrowLeft className="h-4 w-4" strokeWidth={1.75} />
+                <span>Return to command map</span>
+              </Link>
             </div>
           </section>
         ) : (
-          /* SOS Submission Form */
-          <form onSubmit={(e) => void handleSubmit(e)} className="space-y-3">
-            {/* Title Block */}
-            <div className="px-0.5">
-              <p className="text-[10px] font-medium uppercase tracking-[0.12em] text-[#64748B]">
-                Sylhet–Chhatak–Sunamganj Corridor
-              </p>
-              <h1 className="mt-0.5 text-lg font-semibold tracking-tight text-[#F1F5F9]">
-                Emergency Citizen SOS
+          <form
+            onSubmit={(e) => void handleSubmit(e)}
+            className="space-y-3"
+          >
+            <div className="px-1 pb-1 pt-2">
+              <h1 className="text-[26px] font-normal leading-tight tracking-tight">
+                Emergency{" "}
+                <span className="font-light text-[var(--text-secondary)]">
+                  Citizen SOS
+                </span>
               </h1>
+              <p className="mt-1 text-[13px] text-[var(--text-secondary)]">
+                Sylhet · Chhatak · Sunamganj corridor
+              </p>
             </div>
 
-            {/* Quick Emergency Chips */}
-            <section className="rounded-lg border border-slate-400/15 bg-[#0A111D]/92 p-3">
-              <p className="mb-2 text-[10px] font-medium uppercase tracking-[0.12em] text-[#94A3B8]">
-                Quick Emergency Tags
+            <section className="rounded-2xl bg-[var(--bg-surface)] p-4">
+              <p className="mb-3 text-[13px] font-medium">
+                Quick emergency tags
               </p>
               <div className="grid grid-cols-2 gap-2">
                 {EMERGENCY_CHIPS.map((chip) => {
@@ -863,77 +912,84 @@ export default function CitizenSosPage() {
                       key={chip}
                       type="button"
                       onClick={() => handleChipToggle(chip)}
-                      className={`font-bangla flex min-h-[44px] items-center justify-center rounded border px-2.5 py-2 text-center text-[13px] font-medium leading-tight transition-colors ${
+                      aria-pressed={isAdded}
+                      className={`font-bangla flex min-h-[48px] items-center justify-center gap-1.5 rounded-xl px-3 py-2.5 text-center text-[14px] font-medium leading-tight transition-opacity hover:opacity-90 ${
                         isAdded
-                          ? "border-[#22D3EE]/50 bg-[#22D3EE]/15 text-[#22D3EE]"
-                          : "border-slate-400/15 bg-[#101A2B]/70 text-[#F1F5F9] hover:border-slate-400/30 hover:bg-[#101A2B]"
+                          ? "bg-[var(--accent-solid)] text-[var(--accent-solid-ink)]"
+                          : "bg-[var(--bg-elevated)] text-[var(--text-primary)]"
                       }`}
                     >
-                      {chip}
+                      {isAdded && (
+                        <Check
+                          className="h-3.5 w-3.5 shrink-0"
+                          strokeWidth={2}
+                        />
+                      )}
+                      <span>{chip}</span>
                     </button>
                   );
                 })}
               </div>
             </section>
 
-            {/* Message + Voice-to-Text */}
-            <section className="rounded-lg border border-slate-400/15 bg-[#0A111D]/92 p-3 space-y-2.5">
+            <section className="space-y-3 rounded-2xl bg-[var(--bg-surface)] p-4">
               <div className="flex items-center justify-between gap-2">
                 <label
                   htmlFor="sos-message"
-                  className="text-[10px] font-medium uppercase tracking-[0.12em] text-[#94A3B8]"
+                  className="text-[13px] font-medium"
                 >
-                  Emergency Message
+                  Emergency message
                 </label>
 
-                {speechSupported && (
-                  <div className="flex items-center gap-1.5">
-                    <div
-                      className="inline-flex rounded border border-slate-400/15 bg-[#050A12] p-0.5"
-                      role="group"
-                      aria-label="Voice language"
-                    >
-                      {(["bn-BD", "en-US"] as const).map((locale) => (
-                        <button
-                          key={locale}
-                          type="button"
-                          onClick={() => {
-                            if (isListening) stopListening();
-                            setSpeechLocale(locale);
-                            setSpeechError(null);
-                          }}
-                          className={`min-h-[32px] rounded px-2 font-mono text-[10px] font-medium transition-colors ${
-                            speechLocale === locale
-                              ? "bg-[#22D3EE]/20 text-[#22D3EE]"
-                              : "text-[#64748B] hover:text-[#94A3B8]"
-                          }`}
-                        >
-                          {locale}
-                        </button>
-                      ))}
-                    </div>
-
-                    <button
-                      type="button"
-                      onClick={handleToggleMic}
-                      aria-pressed={isListening}
-                      aria-label={
-                        isListening ? "Stop voice input" : "Start voice input"
-                      }
-                      className={`inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded border px-2.5 text-xs font-medium transition-colors ${
-                        isListening
-                          ? "border-[#EF4444]/60 bg-[#EF4444]/20 text-[#EF4444]"
-                          : "border-slate-400/20 bg-[#101A2B] text-[#F1F5F9] hover:border-[#22D3EE]/40 hover:text-[#22D3EE]"
-                      }`}
-                    >
-                      {isListening ? (
-                        <MicOff className="h-4 w-4" strokeWidth={1.75} />
-                      ) : (
-                        <Mic className="h-4 w-4" strokeWidth={1.75} />
-                      )}
-                    </button>
+                <div className="flex items-center gap-2">
+                  <div
+                    className="inline-flex rounded-xl bg-[var(--bg-elevated)] p-1"
+                    role="group"
+                    aria-label="Voice language"
+                  >
+                    {(
+                      [
+                        { locale: "bn-BD", label: "বাংলা" },
+                        { locale: "en-US", label: "EN" },
+                      ] as const
+                    ).map(({ locale, label }) => (
+                      <button
+                        key={locale}
+                        type="button"
+                        onClick={() => handleSelectLocale(locale)}
+                        aria-pressed={speechLocale === locale}
+                        className={`font-bangla min-h-[36px] rounded-lg px-3 text-[12.5px] font-medium transition-colors ${
+                          speechLocale === locale
+                            ? "bg-[var(--accent-solid)] text-[var(--accent-solid-ink)]"
+                            : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                        }`}
+                      >
+                        {label}
+                      </button>
+                    ))}
                   </div>
-                )}
+
+                  <button
+                    type="button"
+                    onClick={handleToggleMic}
+                    disabled={!speechSupported || !isOnline}
+                    aria-pressed={isListening}
+                    aria-label={
+                      isListening ? "Stop voice input" : "Start voice input"
+                    }
+                    className={`inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl transition-colors disabled:cursor-not-allowed disabled:opacity-45 ${
+                      isListening
+                        ? "bg-[#EF5350]/15 text-[#EF5350] ring-1 ring-[#EF5350]/50"
+                        : "bg-[var(--bg-elevated)] text-[var(--text-primary)] hover:opacity-90"
+                    }`}
+                  >
+                    {isListening ? (
+                      <MicOff className="h-4.5 w-4.5" strokeWidth={1.75} />
+                    ) : (
+                      <Mic className="h-4.5 w-4.5" strokeWidth={1.75} />
+                    )}
+                  </button>
+                </div>
               </div>
 
               <textarea
@@ -945,20 +1001,42 @@ export default function CitizenSosPage() {
                 }}
                 rows={4}
                 placeholder="Write in Bangla, Banglish, or English... (e.g. ছাদে আটকে আছি, নৌকা দরকার)"
-                className="font-bangla w-full resize-y rounded-md border border-slate-400/15 bg-[#050A12] px-3 py-2.5 text-sm leading-relaxed text-[#F1F5F9] placeholder:text-[#64748B] focus:border-[#22D3EE]/60 focus:outline-none"
+                className="font-bangla w-full resize-y rounded-xl bg-[var(--bg-elevated)] px-3.5 py-3 text-[15px] leading-relaxed text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:ring-1 focus:ring-[var(--accent-solid)]/30"
               />
 
               {isListening && (
-                <p className="flex items-center gap-1.5 text-[11px] text-[#22D3EE]">
-                  <span className="h-2 w-2 rounded-full bg-[#EF4444] animate-pulse" />
-                  <span>Listening ({speechLocale})... speak clearly.</span>
+                <p className="flex items-center gap-2 text-[12.5px] text-[var(--text-secondary)]">
+                  <span className="h-2 w-2 shrink-0 animate-pulse rounded-full bg-[#EF5350]" />
+                  <span className="font-bangla min-w-0 truncate">
+                    {interimTranscript
+                      ? `Hearing: ${interimTranscript}`
+                      : speechLocale === "bn-BD"
+                        ? "শুনছি… বলুন"
+                        : "Listening… speak now"}
+                  </span>
                 </p>
               )}
 
+              {!speechSupported && (
+                <p className="text-[12px] text-[var(--text-muted)]">
+                  Voice input is not supported in this browser — use Chrome,
+                  or your keyboard&apos;s voice mic.
+                </p>
+              )}
+              {speechSupported && !isOnline && !isListening && (
+                <p className="text-[12px] text-[var(--text-muted)]">
+                  Voice input requires internet.
+                </p>
+              )}
+              {speechNotice && (
+                <p className="font-bangla text-[12.5px] text-[var(--text-secondary)]">
+                  {speechNotice}
+                </p>
+              )}
               {speechError && (
-                <p className="flex items-center gap-1.5 text-[11px] text-[#F59E0B]">
+                <p className="flex items-start gap-1.5 text-[12.5px] leading-snug text-[#F59E0B]">
                   <AlertTriangle
-                    className="h-3.5 w-3.5 shrink-0"
+                    className="mt-0.5 h-4 w-4 shrink-0"
                     strokeWidth={1.75}
                   />
                   <span>{speechError}</span>
@@ -966,27 +1044,26 @@ export default function CitizenSosPage() {
               )}
             </section>
 
-            {/* Headcount Stepper & Optional Contact */}
-            <section className="rounded-lg border border-slate-400/15 bg-[#0A111D]/92 p-3 space-y-3">
+            <section className="space-y-4 rounded-2xl bg-[var(--bg-surface)] p-4">
               <div className="flex items-center justify-between gap-3">
                 <div>
-                  <p className="text-[10px] font-medium uppercase tracking-[0.12em] text-[#94A3B8]">
-                    People Stranded
+                  <p className="text-[13px] font-medium">People stranded</p>
+                  <p className="mt-0.5 text-[12px] tabular-nums text-[var(--text-muted)]">
+                    Range 1–100
                   </p>
-                  <p className="text-xs text-[#64748B]">Range 1–100</p>
                 </div>
 
-                <div className="flex items-center gap-1.5">
+                <div className="flex items-center gap-2">
                   <button
                     type="button"
                     onClick={() => handleStepHeadcount(-1)}
                     disabled={headcount <= 1}
                     aria-label="Decrease headcount"
-                    className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded border border-slate-400/20 bg-[#101A2B] text-[#F1F5F9] transition-colors hover:border-slate-400/35 disabled:cursor-not-allowed disabled:opacity-40"
+                    className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl bg-[var(--bg-elevated)] text-[var(--text-primary)] transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40"
                   >
-                    <Minus className="h-4 w-4" strokeWidth={1.75} />
+                    <Minus className="h-4.5 w-4.5" strokeWidth={1.75} />
                   </button>
-                  <div className="flex min-h-[44px] w-14 items-center justify-center rounded border border-slate-400/15 bg-[#050A12] font-mono text-base font-semibold tabular-nums text-[#F1F5F9]">
+                  <div className="flex min-h-[44px] w-14 items-center justify-center rounded-xl bg-[var(--bg-elevated)] text-[16px] font-medium tabular-nums">
                     {headcount}
                   </div>
                   <button
@@ -994,20 +1071,20 @@ export default function CitizenSosPage() {
                     onClick={() => handleStepHeadcount(1)}
                     disabled={headcount >= 100}
                     aria-label="Increase headcount"
-                    className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded border border-slate-400/20 bg-[#101A2B] text-[#F1F5F9] transition-colors hover:border-slate-400/35 disabled:cursor-not-allowed disabled:opacity-40"
+                    className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl bg-[var(--bg-elevated)] text-[var(--text-primary)] transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40"
                   >
-                    <Plus className="h-4 w-4" strokeWidth={1.75} />
+                    <Plus className="h-4.5 w-4.5" strokeWidth={1.75} />
                   </button>
                 </div>
               </div>
 
-              <div className="grid grid-cols-2 gap-2 border-t border-slate-400/10 pt-3">
-                <div className="space-y-1">
+              <div className="grid grid-cols-2 gap-2.5">
+                <div className="space-y-1.5">
                   <label
                     htmlFor="sos-name"
-                    className="block text-[10px] font-medium uppercase tracking-[0.12em] text-[#64748B]"
+                    className="block text-[12px] text-[var(--text-secondary)]"
                   >
-                    Name (Optional)
+                    Name (optional)
                   </label>
                   <input
                     id="sos-name"
@@ -1016,15 +1093,15 @@ export default function CitizenSosPage() {
                     onChange={(e) => setName(e.target.value)}
                     placeholder="Your name"
                     maxLength={80}
-                    className="min-h-[44px] w-full rounded border border-slate-400/15 bg-[#050A12] px-2.5 text-xs text-[#F1F5F9] placeholder:text-[#64748B] focus:border-[#22D3EE]/60 focus:outline-none"
+                    className="min-h-[44px] w-full rounded-xl bg-[var(--bg-elevated)] px-3.5 text-[14px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:ring-1 focus:ring-[var(--accent-solid)]/30"
                   />
                 </div>
-                <div className="space-y-1">
+                <div className="space-y-1.5">
                   <label
                     htmlFor="sos-phone"
-                    className="block text-[10px] font-medium uppercase tracking-[0.12em] text-[#64748B]"
+                    className="block text-[12px] text-[var(--text-secondary)]"
                   >
-                    Phone (Optional)
+                    Phone (optional)
                   </label>
                   <input
                     id="sos-phone"
@@ -1033,134 +1110,131 @@ export default function CitizenSosPage() {
                     onChange={(e) => setPhone(e.target.value)}
                     placeholder="017XX-XXXXXX"
                     maxLength={32}
-                    className="min-h-[44px] w-full rounded border border-slate-400/15 bg-[#050A12] px-2.5 font-mono text-xs tabular-nums text-[#F1F5F9] placeholder:text-[#64748B] focus:border-[#22D3EE]/60 focus:outline-none"
+                    className="min-h-[44px] w-full rounded-xl bg-[var(--bg-elevated)] px-3.5 font-mono text-[13px] tabular-nums text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:ring-1 focus:ring-[var(--accent-solid)]/30"
                   />
                 </div>
               </div>
             </section>
 
-            {/* Location Picker */}
-            <section className="rounded-lg border border-slate-400/15 bg-[#0A111D]/92 p-3 space-y-2.5">
+            <section className="space-y-3 rounded-2xl bg-[var(--bg-surface)] p-4">
               <div className="flex items-center justify-between gap-2">
-                <p className="text-[10px] font-medium uppercase tracking-[0.12em] text-[#94A3B8]">
-                  Location Coordinates
-                </p>
-                <span className="font-mono text-[10px] text-[#64748B]">
-                  WGS84
-                </span>
+                <p className="text-[13px] font-medium">Location</p>
+                {gpsFix && (
+                  <span className="inline-flex items-center gap-1.5 text-[12px] text-[#3DD68C]">
+                    <span className="h-1.5 w-1.5 rounded-full bg-[#3DD68C]" />
+                    GPS locked
+                  </span>
+                )}
               </div>
 
               <button
                 type="button"
                 onClick={handleUseGps}
                 disabled={gpsLoading}
-                className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded border border-[#22D3EE]/40 bg-[#22D3EE]/12 px-3 text-xs font-semibold text-[#22D3EE] transition-colors hover:bg-[#22D3EE]/20 disabled:cursor-not-allowed disabled:opacity-60"
+                className={`inline-flex min-h-[52px] w-full items-center justify-center gap-2 rounded-xl px-4 text-[14.5px] font-medium transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-60 ${
+                  gpsFix
+                    ? "bg-[var(--bg-elevated)] text-[var(--text-primary)]"
+                    : "bg-[var(--accent-solid)] text-[var(--accent-solid-ink)]"
+                }`}
               >
                 {gpsLoading ? (
                   <Loader2
-                    className="h-4 w-4 animate-spin"
+                    className="h-4.5 w-4.5 animate-spin"
                     strokeWidth={1.75}
                   />
                 ) : (
-                  <LocateFixed className="h-4 w-4" strokeWidth={1.75} />
+                  <Crosshair className="h-4.5 w-4.5" strokeWidth={1.75} />
                 )}
-                <span>{gpsLoading ? "Acquiring GPS..." : "Use My GPS"}</span>
+                <span>
+                  {gpsLoading
+                    ? "Locating…"
+                    : gpsFix
+                      ? "Update GPS"
+                      : gpsError
+                        ? "Retry GPS"
+                        : "Use My GPS"}
+                </span>
               </button>
 
-              {gpsStatus && !gpsError && (
-                <p className="text-[11px] text-[#10B981]">{gpsStatus}</p>
+              {gpsFix ? (
+                <div className="rounded-xl bg-[var(--bg-elevated)]/70 px-3.5 py-3">
+                  <p className="text-[13px] font-medium">Live GPS position</p>
+                  <p className="mt-0.5 font-mono text-[12.5px] tabular-nums text-[var(--text-secondary)]">
+                    {formatCoord(gpsFix.lat, "N", "S")},{" "}
+                    {formatCoord(gpsFix.lng, "E", "W")}
+                  </p>
+                  <p className="mt-1 text-[12px] tabular-nums text-[var(--text-muted)]">
+                    {gpsFix.accuracy !== null
+                      ? `±${Math.round(gpsFix.accuracy)}m accuracy · `
+                      : ""}
+                    Captured{" "}
+                    {gpsFix.capturedAt.toLocaleTimeString([], {
+                      hour: "numeric",
+                      minute: "2-digit",
+                    })}
+                  </p>
+                </div>
+              ) : (
+                <p className="flex items-start gap-2 text-[12.5px] leading-snug text-[var(--text-muted)]">
+                  <MapPin
+                    className="mt-0.5 h-4 w-4 shrink-0"
+                    strokeWidth={1.75}
+                  />
+                  <span>
+                    No GPS coordinates yet. Tap Use My GPS to attach your live
+                    location.
+                  </span>
+                </p>
               )}
 
               {gpsError && (
-                <p className="flex items-start gap-1.5 text-[11px] text-[#F59E0B]">
+                <p className="flex items-start gap-1.5 rounded-xl bg-[#F59E0B]/12 px-3.5 py-3 text-[12.5px] leading-snug text-[#F59E0B]">
                   <AlertTriangle
-                    className="mt-0.5 h-3.5 w-3.5 shrink-0"
+                    className="mt-0.5 h-4 w-4 shrink-0"
                     strokeWidth={1.75}
                   />
                   <span>{gpsError}</span>
                 </p>
               )}
-
-              <div className="space-y-1.5">
-                <p className="text-[10px] uppercase tracking-[0.12em] text-[#64748B]">
-                  Corridor Presets
-                </p>
-                <div className="grid grid-cols-3 gap-1.5">
-                  {CORRIDOR_PRESETS.map((preset) => {
-                    const active = selectedPresetId === preset.id;
-                    return (
-                      <button
-                        key={preset.id}
-                        type="button"
-                        onClick={() => handlePresetSelect(preset)}
-                        className={`flex min-h-[48px] flex-col items-center justify-center rounded border px-1.5 py-1.5 text-center transition-colors ${
-                          active
-                            ? "border-[#22D3EE]/55 bg-[#101A2B] text-[#22D3EE]"
-                            : "border-slate-400/15 bg-[#050A12] text-[#94A3B8] hover:border-slate-400/30 hover:text-[#F1F5F9]"
-                        }`}
-                      >
-                        <span className="text-[11px] font-medium leading-tight">
-                          {preset.label}
-                        </span>
-                        <span className="mt-0.5 text-[9px] text-[#64748B]">
-                          {preset.subLabel}
-                        </span>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-
-              {/* Crisp Monospace Readout */}
-              <div className="flex items-center justify-between gap-2 rounded border border-slate-400/15 bg-[#050A12] px-3 py-2">
-                <div className="min-w-0">
-                  <p className="truncate text-[11px] font-medium text-[#F1F5F9]">
-                    {areaLabel}
-                  </p>
-                  <p className="font-mono text-[11px] tabular-nums text-[#22D3EE]">
-                    {formatCoord(coords[1], "N", "S")},{" "}
-                    {formatCoord(coords[0], "E", "W")}
-                  </p>
-                </div>
-                <MapPin
-                  className="h-4 w-4 shrink-0 text-[#22D3EE]"
-                  strokeWidth={1.75}
-                />
-              </div>
             </section>
 
-            {/* Form Validation / Server Error */}
             {submitError && (
-              <div className="flex items-start gap-2 rounded-md border border-[#EF4444]/40 bg-[#EF4444]/10 px-3 py-2.5 text-xs text-[#EF4444]">
+              <div className="flex items-start gap-2 rounded-2xl bg-[#EF5350]/12 px-4 py-3 text-[13px] leading-snug text-[#EF5350]">
                 <AlertTriangle
-                  className="mt-0.5 h-4 w-4 shrink-0"
+                  className="mt-0.5 h-4.5 w-4.5 shrink-0"
                   strokeWidth={1.75}
                 />
                 <span>{submitError}</span>
               </div>
             )}
 
-            {/* Primary Signal Red SOS CTA */}
-            <button
-              type="submit"
-              disabled={isSubmitting}
-              className="flex min-h-[54px] w-full items-center justify-center gap-2.5 rounded-md border border-[#EF4444]/70 bg-[#EF4444] px-5 text-sm font-bold uppercase tracking-[0.1em] text-white shadow-[0_0_24px_rgba(239,68,68,0.42)] transition-all hover:bg-[#DC2626] active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-65"
-            >
-              {isSubmitting ? (
-                <>
-                  <Loader2
-                    className="h-4 w-4 animate-spin"
-                    strokeWidth={2}
-                  />
-                  <span>Sending SOS...</span>
-                </>
-              ) : (
-                <>
-                  <Send className="h-4 w-4" strokeWidth={2} />
-                  <span>{isOnline ? "SEND SOS" : "QUEUE SOS OFFLINE"}</span>
-                </>
+            <div className="space-y-2 pt-1">
+              {sendHint && (
+                <p className="text-center text-[12.5px] text-[var(--text-muted)]">
+                  {sendHint}
+                </p>
               )}
-            </button>
+              <button
+                type="submit"
+                disabled={!canSend}
+                className="flex min-h-[54px] w-full items-center justify-center gap-2.5 rounded-2xl bg-[#EF5350] px-5 text-[15px] font-medium text-white shadow-[0_8px_24px_rgba(239,83,80,0.28)] transition-colors hover:bg-[#E53935] active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-50 disabled:shadow-none"
+              >
+                {isSubmitting ? (
+                  <>
+                    <Loader2
+                      className="h-4.5 w-4.5 animate-spin"
+                      strokeWidth={2}
+                    />
+                    <span>Sending SOS…</span>
+                  </>
+                ) : (
+                  <>
+                    <Send className="h-4.5 w-4.5" strokeWidth={2} />
+                    <span>{isOnline ? "Send SOS" : "Queue SOS offline"}</span>
+                  </>
+                )}
+              </button>
+            </div>
           </form>
         )}
       </main>

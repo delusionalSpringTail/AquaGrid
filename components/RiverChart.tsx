@@ -38,6 +38,52 @@ function formatShortDate(isoDate: string): string {
 const SYLHET_COLOR = "#38BDF8";
 const SUNAMGANJ_COLOR = "#F59E0B";
 
+interface RiverTooltipProps {
+  active?: boolean;
+  label?: string;
+  payload?: Array<{ payload?: ChartPoint }>;
+}
+
+/*
+  Custom tooltip: Recharts' default renders row text in its own dark
+  item color, which is nearly invisible on the dark surface (and the
+  reverse in light mode). Every color here comes from the theme
+  tokens, so both themes stay high-contrast.
+*/
+function RiverTooltip({ active, label, payload }: RiverTooltipProps) {
+  const point = payload?.[0]?.payload;
+  if (!active || !point) return null;
+
+  const rows = [
+    { name: "Sylhet", value: point.sylhet, color: SYLHET_COLOR },
+    { name: "Sunamganj", value: point.sunamganj, color: SUNAMGANJ_COLOR },
+  ] as const;
+
+  return (
+    <div className="rounded-xl border border-[var(--hairline)] bg-[var(--bg-surface)] px-3 py-2 shadow-xl">
+      <div className="mb-1 text-[11px] font-medium tabular-nums text-[var(--text-secondary)]">
+        {label ?? point.label}
+      </div>
+      <div className="space-y-0.5">
+        {rows.map((row) => (
+          <div key={row.name} className="flex items-center gap-1.5">
+            <span
+              className="h-1.5 w-1.5 shrink-0 rounded-full"
+              style={{ backgroundColor: row.color }}
+            />
+            <span className="text-[11.5px] text-[var(--text-secondary)]">
+              {row.name}
+            </span>
+            <span className="ml-auto pl-3 text-[11.5px] font-medium tabular-nums text-[var(--text-primary)]">
+              {row.value.toLocaleString()} m³/s
+            </span>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 export default function RiverChart({ data, loading = false, error = null }: RiverChartProps) {
   const chartData = useMemo<ChartPoint[]>(() => {
     if (!data) return [];
@@ -133,21 +179,10 @@ export default function RiverChart({ data, loading = false, error = null }: Rive
                 />
                 <YAxis hide domain={[0, "dataMax"]} />
                 <Tooltip
-                  cursor={{ fill: "var(--hairline)" }}
-                  contentStyle={{
-                    backgroundColor: "var(--bg-surface)",
-                    border: "1px solid var(--hairline)",
-                    borderRadius: "12px",
-                    padding: "7px 10px",
-                    fontSize: "11px",
-                    color: "var(--text-primary)",
-                    fontVariantNumeric: "tabular-nums",
-                  }}
-                  labelStyle={{ color: "var(--text-secondary)", marginBottom: "3px", fontSize: "10px" }}
-                  formatter={(value, name) => [
-                    `${Number(value ?? 0).toLocaleString()} m³/s`,
-                    name === "sylhet" ? "Sylhet" : "Sunamganj",
-                  ]}
+                  cursor={{ fill: "var(--hairline)", stroke: "none", radius: 4 }}
+                  content={<RiverTooltip />}
+                  wrapperStyle={{ zIndex: 30, pointerEvents: "none" }}
+                  isAnimationActive={false}
                 />
                 <Bar dataKey="sylhet" radius={[3, 3, 0, 0]} isAnimationActive={false}>
                   {chartData.map((pt) => (
