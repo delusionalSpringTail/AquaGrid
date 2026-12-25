@@ -8,15 +8,19 @@ import {
   type ChangeEvent,
 } from "react";
 import {
-  AlertTriangle,
-  Camera,
-  CheckCircle2,
+  AlertCircle,
+  ArrowLeft,
+  Layers,
   Loader2,
-  MapPin,
+  MapPinPlus,
   RotateCcw,
-  Scan,
+  ScanEye,
+  ScanSearch,
+  Sparkles,
   Upload,
+  Users,
   Video,
+  Waves,
   X,
 } from "lucide-react";
 import { ANCHORS } from "@/lib/corridor-data";
@@ -66,60 +70,37 @@ const MAX_RESIZE_WIDTH = 640;
 const JPEG_QUALITY = 0.78;
 
 function getBoxStyle(label: FrameDetection["label"]): {
-  border: string;
-  badgeBg: string;
-  text: string;
+  color: string;
+  fill: string;
   tag: string;
 } {
   switch (label) {
     case "person":
-      return {
-        border: "border-[#EF4444]",
-        badgeBg: "bg-[#EF4444]",
-        text: "text-[#050A12]",
-        tag: "PERSON",
-      };
+      return { color: "#EF5350", fill: "rgba(239, 83, 80, 0.12)", tag: "Person" };
     case "vehicle":
-      return {
-        border: "border-[#EF4444]",
-        badgeBg: "bg-[#EF4444]",
-        text: "text-[#050A12]",
-        tag: "VEHICLE",
-      };
+      return { color: "#EF5350", fill: "rgba(239, 83, 80, 0.12)", tag: "Vehicle" };
     case "boat":
-      return {
-        border: "border-[#F59E0B]",
-        badgeBg: "bg-[#F59E0B]",
-        text: "text-[#050A12]",
-        tag: "BOAT",
-      };
+      return { color: "#F59E0B", fill: "rgba(245, 158, 11, 0.12)", tag: "Boat" };
     case "rooftop_group":
-      return {
-        border: "border-[#F59E0B]",
-        badgeBg: "bg-[#F59E0B]",
-        text: "text-[#050A12]",
-        tag: "ROOFTOP",
-      };
+      return { color: "#F59E0B", fill: "rgba(245, 158, 11, 0.12)", tag: "Rooftop" };
     case "flooded_road":
     default:
-      return {
-        border: "border-[#22D3EE]",
-        badgeBg: "bg-[#22D3EE]",
-        text: "text-[#050A12]",
-        tag: "WATER",
-      };
+      return { color: "#38BDF8", fill: "rgba(56, 189, 248, 0.10)", tag: "Water" };
   }
 }
 
-function getSeverityClasses(severity: PriorityLevel): string {
+function severityMeta(severity: PriorityLevel): {
+  label: string;
+  color: string;
+} {
   switch (severity) {
     case "CRITICAL":
-      return "border-[#EF4444]/40 bg-[#EF4444]/15 text-[#EF4444]";
+      return { label: "Critical", color: "#EF5350" };
     case "HIGH":
-      return "border-[#F59E0B]/40 bg-[#F59E0B]/15 text-[#F59E0B]";
+      return { label: "High", color: "#F59E0B" };
     case "MONITOR":
     default:
-      return "border-[#22D3EE]/35 bg-[#22D3EE]/12 text-[#22D3EE]";
+      return { label: "Monitor", color: "#3DD68C" };
   }
 }
 
@@ -547,23 +528,27 @@ export default function AerialScanner({
 
   if (!open) return null;
 
+  const severity = analysis ? severityMeta(analysis.severity) : null;
+
   return (
     <aside
       aria-label="Aerial AI Scanner"
-      className="thin-scrollbar absolute top-2 right-3 z-30 flex w-[430px] max-w-[94vw] max-h-[calc(100vh-56px)] flex-col overflow-y-auto rounded-md border border-slate-400/15 bg-[#0A111D]/94 text-[#F1F5F9] backdrop-blur-sm"
+      className="aquagrid-scroll absolute right-3 top-[68px] z-30 flex max-h-[calc(100vh-88px)] w-[400px] max-w-[92vw] flex-col overflow-y-auto rounded-3xl border border-[var(--hairline)] bg-[var(--bg-surface)]/95 text-[var(--text-primary)] shadow-2xl backdrop-blur-sm sm:w-[416px]"
     >
-      {/* Header */}
-      <div className="sticky top-0 z-10 flex items-center justify-between gap-2 border-b border-slate-400/15 bg-[#0A111D]/96 px-3 py-2.5">
-        <div className="flex items-center gap-2 min-w-0">
-          <div className="flex h-6 w-6 shrink-0 items-center justify-center rounded border border-[#22D3EE]/35 bg-[#22D3EE]/10">
-            <Camera className="h-3.5 w-3.5 text-[#22D3EE]" strokeWidth={1.75} />
+      <div className="sticky top-0 z-10 flex items-center justify-between gap-3 bg-[var(--bg-surface)]/95 px-4 pb-3 pt-4 backdrop-blur-sm">
+        <div className="flex min-w-0 items-center gap-3">
+          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[var(--bg-elevated)] text-[var(--text-primary)]">
+            <ScanSearch className="h-4.5 w-4.5" strokeWidth={1.75} />
           </div>
-          <div className="leading-tight min-w-0">
-            <h2 className="text-xs font-semibold tracking-tight text-[#F1F5F9]">
-              Aerial AI Scanner
+          <div className="min-w-0 leading-tight">
+            <h2 className="text-[15px] font-normal tracking-tight">
+              Aerial{" "}
+              <span className="font-light text-[var(--text-secondary)]">
+                AI Scanner
+              </span>
             </h2>
-            <p className="text-[10px] font-mono uppercase tracking-[0.12em] text-slate-400">
-              Drone &amp; Photo Recon
+            <p className="mt-0.5 text-[12px] text-[var(--text-secondary)]">
+              Drone &amp; photo analysis
             </p>
           </div>
         </div>
@@ -572,51 +557,63 @@ export default function AerialScanner({
           type="button"
           onClick={onClose}
           aria-label="Close Aerial AI Scanner"
-          className="flex h-6 w-6 items-center justify-center rounded border border-slate-400/15 bg-[#101A2B]/80 text-slate-400 hover:border-slate-400/35 hover:text-[#F1F5F9] transition-colors"
+          className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-[var(--bg-elevated)] text-[var(--text-secondary)] transition-colors hover:text-[var(--text-primary)]"
         >
-          <X className="h-3.5 w-3.5" strokeWidth={1.75} />
+          <X className="h-4 w-4" strokeWidth={1.75} />
         </button>
       </div>
 
-      <div className="flex flex-col gap-3 p-3">
-        {/* Input Mode Toolbar */}
+      <div className="flex flex-col gap-3 px-4 pb-4">
+        {/* Input mode switcher */}
         <div className="flex items-center justify-between gap-2">
-          <div className="inline-flex items-center gap-1 rounded border border-slate-400/15 bg-[#050A12]/70 p-0.5">
+          <div className="flex items-center gap-1.5">
             <button
               type="button"
               onClick={handleBackToVideo}
-              className={`inline-flex items-center gap-1.5 rounded px-2 py-1 text-[10px] font-medium transition-colors ${
+              aria-pressed={inputMode === "video"}
+              className={`inline-flex h-9 items-center gap-1.5 rounded-xl px-3.5 text-[12.5px] transition-opacity hover:opacity-90 ${
                 inputMode === "video"
-                  ? "border border-[#22D3EE]/35 bg-[#101A2B] text-[#22D3EE]"
-                  : "border border-transparent text-slate-400 hover:text-[#F1F5F9]"
+                  ? "bg-[var(--accent-solid)] font-medium text-[var(--accent-solid-ink)]"
+                  : "bg-[var(--bg-elevated)]/85 text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
               }`}
             >
-              <Video className="h-3 w-3" strokeWidth={1.75} />
+              <Video className="h-4 w-4" strokeWidth={1.75} />
               <span>Video Feed</span>
             </button>
             <button
               type="button"
               onClick={() => fileInputRef.current?.click()}
-              className={`inline-flex items-center gap-1.5 rounded px-2 py-1 text-[10px] font-medium transition-colors ${
+              aria-pressed={inputMode === "upload"}
+              className={`inline-flex h-9 items-center gap-1.5 rounded-xl px-3.5 text-[12.5px] transition-opacity hover:opacity-90 ${
                 inputMode === "upload"
-                  ? "border border-[#22D3EE]/35 bg-[#101A2B] text-[#22D3EE]"
-                  : "border border-transparent text-slate-400 hover:text-[#F1F5F9]"
+                  ? "bg-[var(--accent-solid)] font-medium text-[var(--accent-solid-ink)]"
+                  : "bg-[var(--bg-elevated)]/85 text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
               }`}
             >
-              <Upload className="h-3 w-3" strokeWidth={1.75} />
+              <Upload className="h-4 w-4" strokeWidth={1.75} />
               <span>Upload Photo</span>
             </button>
           </div>
 
           {inputMode === "upload" && (
-            <button
-              type="button"
-              onClick={handleBackToVideo}
-              className="inline-flex items-center gap-1 rounded border border-slate-400/15 bg-[#101A2B] px-2 py-1 text-[10px] font-medium text-slate-300 hover:border-[#22D3EE]/35 hover:text-[#22D3EE] transition-colors"
-            >
-              <RotateCcw className="h-3 w-3" strokeWidth={1.75} />
-              <span>Back to Video</span>
-            </button>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => fileInputRef.current?.click()}
+                className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-[var(--bg-elevated)] px-3 text-[12px] text-[var(--text-secondary)] transition-colors hover:text-[var(--text-primary)]"
+              >
+                <Upload className="h-3.5 w-3.5" strokeWidth={1.75} />
+                <span>Replace</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleBackToVideo}
+                className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-[var(--bg-elevated)] px-3 text-[12px] text-[var(--text-secondary)] transition-colors hover:text-[var(--text-primary)]"
+              >
+                <ArrowLeft className="h-3.5 w-3.5" strokeWidth={1.75} />
+                <span>Back to Video</span>
+              </button>
+            </div>
           )}
 
           <input
@@ -628,15 +625,15 @@ export default function AerialScanner({
           />
         </div>
 
-        {/* Viewport: Captured Snapshot + Bounding Boxes OR Live Feed / Upload Preview */}
-        <div className="relative overflow-hidden rounded border border-slate-400/15 bg-[#050A12]">
+        {/* Media stage */}
+        <div className="relative overflow-hidden rounded-2xl bg-black/85 ring-1 ring-[var(--hairline)]">
           {capturedUrl ? (
             <div className="relative w-full">
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img
                 src={capturedUrl}
                 alt="Captured aerial frame"
-                className="block w-full h-auto max-h-[250px] object-contain bg-[#050A12]"
+                className="block max-h-[250px] w-full bg-black/85 object-contain"
               />
 
               {/* Percentage-positioned bounding-box overlays from 0-1000 [ymin, xmin, ymax, xmax] */}
@@ -648,21 +645,33 @@ export default function AerialScanner({
                 const heightPct = Math.max(4, ((ymax - ymin) / 1000) * 100);
                 const widthPct = Math.max(4, ((xmax - xmin) / 1000) * 100);
                 const confPct = Math.round(det.confidence * 100);
+                const labelInside = topPct < 9;
 
                 return (
                   <div
                     key={det.id}
-                    className={`pointer-events-none absolute border-2 ${style.border}`}
+                    className="pointer-events-none absolute rounded-md"
                     style={{
                       top: `${topPct}%`,
                       left: `${leftPct}%`,
                       width: `${widthPct}%`,
                       height: `${heightPct}%`,
+                      border: `1.5px solid ${style.color}`,
+                      backgroundColor: style.fill,
                     }}
                   >
                     <span
-                      className={`absolute -top-4 left-0 inline-flex items-center gap-1 whitespace-nowrap rounded-t px-1 py-0.5 font-mono text-[9px] font-semibold leading-none tabular-nums ${style.badgeBg} ${style.text}`}
+                      className="absolute left-0 inline-flex items-center gap-1 whitespace-nowrap rounded-md bg-[#111518]/90 px-1.5 py-0.5 text-[10px] font-medium leading-none tabular-nums text-white"
+                      style={
+                        labelInside
+                          ? { top: 2 }
+                          : { top: -18 }
+                      }
                     >
+                      <span
+                        className="h-1.5 w-1.5 rounded-full"
+                        style={{ backgroundColor: style.color }}
+                      />
                       {style.tag}
                       {det.count > 1 ? ` ×${det.count}` : ""} {confPct}%
                     </span>
@@ -671,19 +680,19 @@ export default function AerialScanner({
               })}
 
               {analyzing && (
-                <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-[#050A12]/72 backdrop-blur-sm">
+                <div className="absolute inset-0 flex flex-col items-center justify-center gap-2.5 bg-black/55 backdrop-blur-sm">
                   <Loader2
-                    className="h-5 w-5 animate-spin text-[#22D3EE]"
+                    className="h-6 w-6 animate-spin text-white"
                     strokeWidth={1.75}
                   />
-                  <span className="font-mono text-[11px] text-[#22D3EE]">
-                    Analyzing aerial hazards…
+                  <span className="text-[12.5px] font-medium text-white">
+                    Analyzing frame…
                   </span>
                 </div>
               )}
             </div>
           ) : inputMode === "upload" ? (
-            <div className="relative flex min-h-[200px] w-full flex-col items-center justify-center bg-[#050A12]">
+            <div className="relative flex min-h-[210px] w-full flex-col items-center justify-center bg-[var(--bg-elevated)]/50">
               {uploadedUrl && !uploadError ? (
                 <>
                   {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -695,21 +704,27 @@ export default function AerialScanner({
                     className="block max-h-[250px] w-full object-contain"
                   />
                   {uploadedName && (
-                    <div className="w-full truncate border-t border-slate-400/15 bg-[#0A111D]/90 px-2 py-1 font-mono text-[10px] text-slate-400">
+                    <div className="w-full truncate bg-[var(--bg-surface)]/90 px-3 py-1.5 font-mono text-[10.5px] text-[var(--text-muted)]">
                       {uploadedName}
                     </div>
                   )}
                 </>
               ) : (
-                <div className="flex flex-col items-center gap-2 px-4 py-8 text-center">
-                  <AlertTriangle
-                    className="h-5 w-5 text-[#F59E0B]"
-                    strokeWidth={1.75}
-                  />
-                  <p className="text-xs text-slate-300">
-                    {uploadError ?? "Select a flood photo to scan"}
-                  </p>
-                </div>
+                <button
+                  type="button"
+                  onClick={() => fileInputRef.current?.click()}
+                  className="m-3 flex w-[calc(100%-24px)] flex-col items-center gap-2 rounded-2xl border border-dashed border-[var(--hairline)] px-4 py-9 text-center transition-colors hover:bg-[var(--bg-elevated)]/60"
+                >
+                  <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-[var(--bg-elevated)] text-[var(--text-secondary)]">
+                    <Upload className="h-4.5 w-4.5" strokeWidth={1.75} />
+                  </span>
+                  <span className="text-[13px] font-medium text-[var(--text-primary)]">
+                    Choose a flood photo
+                  </span>
+                  <span className="text-[12px] text-[var(--text-muted)]">
+                    JPG, PNG, or WebP works best
+                  </span>
+                </button>
               )}
             </div>
           ) : videoFailed ? (
@@ -720,8 +735,9 @@ export default function AerialScanner({
                 height={360}
                 className="block aspect-video w-full"
               />
-              <span className="absolute bottom-2 right-2 rounded border border-[#22D3EE]/35 bg-[#050A12]/80 px-1.5 py-0.5 font-mono text-[9px] uppercase tracking-wider text-[#22D3EE]">
-                Simulated Feed
+              <span className="absolute bottom-2.5 right-2.5 inline-flex items-center gap-1.5 rounded-full bg-[#111518]/85 px-2.5 py-1 text-[11px] text-white">
+                <span className="h-1.5 w-1.5 rounded-full bg-[#F59E0B]" />
+                Simulated feed
               </span>
             </div>
           ) : (
@@ -733,156 +749,217 @@ export default function AerialScanner({
               playsInline
               controls
               onError={() => setVideoFailed(true)}
-              className="block aspect-video w-full bg-[#050A12] object-cover"
+              className="block aspect-video w-full bg-black/85 object-cover"
             />
           )}
         </div>
 
-        {/* Inline Error Message */}
+        {/* Inline errors */}
         {(uploadError || analyzeError || pinError) && (
-          <div className="flex items-start gap-2 rounded border border-[#EF4444]/35 bg-[#EF4444]/10 px-2.5 py-2 text-[11px] text-[#FCA5A5]">
-            <AlertTriangle
-              className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#EF4444]"
+          <div className="flex items-start gap-2 rounded-xl bg-[#EF5350]/12 px-3.5 py-3 text-[12.5px] leading-snug text-[#EF5350]">
+            <AlertCircle
+              className="mt-0.5 h-4 w-4 shrink-0"
               strokeWidth={1.75}
             />
-            <span>{uploadError ?? analyzeError ?? pinError}</span>
+            <span>
+              {uploadError ?? analyzeError ?? pinError}
+              {uploadError ? " Try a JPG, PNG, or WebP screenshot." : ""}
+            </span>
           </div>
         )}
 
-        {/* Capture / Analyze OR Clear / Re-scan Actions */}
+        {/* Analyze / Re-scan */}
         {!capturedUrl ? (
           <button
             type="button"
             onClick={handleAnalyzeActiveFrame}
-            disabled={analyzing || (inputMode === "upload" && (!uploadedUrl || Boolean(uploadError)))}
-            className="inline-flex h-9 w-full items-center justify-center gap-2 rounded border border-[#22D3EE]/45 bg-[#22D3EE]/15 px-3 text-xs font-medium text-[#22D3EE] hover:bg-[#22D3EE]/25 disabled:cursor-not-allowed disabled:opacity-45 transition-colors"
+            disabled={
+              analyzing ||
+              (inputMode === "upload" &&
+                (!uploadedUrl || Boolean(uploadError)))
+            }
+            className="inline-flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-[var(--accent-solid)] text-[13.5px] font-medium text-[var(--accent-solid-ink)] transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-45"
           >
-            <Scan className="h-3.5 w-3.5" strokeWidth={1.75} />
-            <span>Analyze Current Frame</span>
+            {analyzing ? (
+              <>
+                <Loader2 className="h-4.5 w-4.5 animate-spin" strokeWidth={1.75} />
+                <span>Analyzing frame…</span>
+              </>
+            ) : (
+              <>
+                <ScanEye className="h-4.5 w-4.5" strokeWidth={1.75} />
+                <span>Analyze Current Frame</span>
+              </>
+            )}
           </button>
         ) : (
           <button
             type="button"
             onClick={handleClearRescan}
             disabled={analyzing || pinning}
-            className="inline-flex h-8 w-full items-center justify-center gap-1.5 rounded border border-slate-400/20 bg-[#101A2B] px-3 text-[11px] font-medium text-slate-200 hover:border-[#22D3EE]/40 hover:text-[#22D3EE] disabled:opacity-50 transition-colors"
+            className="inline-flex h-10 w-full items-center justify-center gap-2 rounded-xl bg-[var(--bg-elevated)] text-[13px] font-medium text-[var(--text-primary)] transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
           >
-            <RotateCcw className="h-3.5 w-3.5" strokeWidth={1.75} />
+            <RotateCcw className="h-4 w-4" strokeWidth={1.75} />
             <span>Clear / Re-scan</span>
           </button>
         )}
 
-        {/* Detection Summary & Pin-to-Map Controls */}
-        {analysis && (
-          <div className="flex flex-col gap-2.5 border-t border-slate-400/15 pt-2.5">
-            {/* Badges Row */}
-            <div className="flex flex-wrap items-center justify-between gap-1.5">
-              <div className="flex items-center gap-1.5">
-                <span
-                  className={`rounded border px-1.5 py-0.5 font-mono text-[10px] font-semibold uppercase tracking-wider ${getSeverityClasses(
-                    analysis.severity
-                  )}`}
-                >
-                  {analysis.severity}
+        {/* Detection summary & pin controls */}
+        {analysis && severity && (
+          <div className="flex flex-col gap-3">
+            <div className="rounded-2xl bg-[var(--bg-elevated)]/70 p-3.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-1.5 text-[12.5px] font-medium">
+                  <span
+                    className="h-1.5 w-1.5 rounded-full"
+                    style={{ backgroundColor: severity.color }}
+                  />
+                  {severity.label}
                 </span>
-                <span className="rounded border border-slate-400/15 bg-[#101A2B] px-1.5 py-0.5 font-mono text-[10px] text-slate-300">
+                <span className="inline-flex items-center gap-1.5 text-[12px] text-[var(--text-muted)]">
+                  <Sparkles className="h-3.5 w-3.5" strokeWidth={1.75} />
                   {analysis.aiSource === "gemini" ? "Gemini" : "Fallback"}
                 </span>
               </div>
 
-              <div className="inline-flex items-center gap-1.5 rounded border border-slate-400/15 bg-[#101A2B] px-2 py-0.5 font-mono text-[10px] tabular-nums">
-                <span className="uppercase tracking-wider text-slate-400">
-                  Est. People
-                </span>
-                <span className="font-semibold text-[#F1F5F9]">
-                  {analysis.estimatedPeople}
-                </span>
+              <div className="mt-3 grid grid-cols-3 gap-2">
+                <div className="rounded-xl bg-[var(--bg-canvas)]/55 px-2.5 py-2.5">
+                  <div className="flex items-center gap-1.5 text-[11px] text-[var(--text-muted)]">
+                    <Users className="h-3.5 w-3.5" strokeWidth={1.75} />
+                    People
+                  </div>
+                  <div className="mt-1 text-[17px] font-light leading-none tabular-nums">
+                    {analysis.estimatedPeople}
+                  </div>
+                </div>
+                <div className="rounded-xl bg-[var(--bg-canvas)]/55 px-2.5 py-2.5">
+                  <div className="flex items-center gap-1.5 text-[11px] text-[var(--text-muted)]">
+                    <Waves className="h-3.5 w-3.5" strokeWidth={1.75} />
+                    Severity
+                  </div>
+                  <div
+                    className="mt-1 text-[15px] font-normal leading-none"
+                    style={{ color: severity.color }}
+                  >
+                    {severity.label}
+                  </div>
+                </div>
+                <div className="rounded-xl bg-[var(--bg-canvas)]/55 px-2.5 py-2.5">
+                  <div className="flex items-center gap-1.5 text-[11px] text-[var(--text-muted)]">
+                    <Layers className="h-3.5 w-3.5" strokeWidth={1.75} />
+                    Detected
+                  </div>
+                  <div className="mt-1 text-[17px] font-light leading-none tabular-nums">
+                    {analysis.detections.length}
+                  </div>
+                </div>
               </div>
-            </div>
 
-            {/* Summary & Recommended Action */}
-            <div className="rounded border border-slate-400/15 bg-[#050A12]/60 px-2.5 py-2">
-              <p className="text-xs leading-relaxed text-[#F1F5F9]">
+              <p className="mt-3 text-[12.5px] leading-relaxed text-[var(--text-secondary)]">
                 {analysis.summary}
               </p>
-              <p className="mt-1 font-mono text-[10px] text-[#22D3EE]">
-                Action: {analysis.recommendedAction}
+              <p className="mt-1.5 text-[12px] leading-relaxed text-[var(--text-muted)]">
+                Recommended: {analysis.recommendedAction}
+              </p>
+
+              {analysis.detections.length > 0 && (
+                <div className="mt-3 space-y-1">
+                  {analysis.detections.map((det) => {
+                    const style = getBoxStyle(det.label);
+                    return (
+                      <div
+                        key={det.id}
+                        className="flex items-center justify-between rounded-lg bg-[var(--bg-canvas)]/45 px-2.5 py-1.5 text-[12px]"
+                      >
+                        <span className="inline-flex items-center gap-2 text-[var(--text-secondary)]">
+                          <span
+                            className="h-2 w-2 rounded-full"
+                            style={{ backgroundColor: style.color }}
+                          />
+                          {style.tag}
+                          {det.count > 1 && (
+                            <span className="tabular-nums text-[var(--text-muted)]">
+                              ×{det.count}
+                            </span>
+                          )}
+                        </span>
+                        <span className="font-medium tabular-nums">
+                          {Math.round(det.confidence * 100)}%
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
+            {/* Anchor selector */}
+            <div>
+              <p className="mb-2 text-[12px] text-[var(--text-secondary)]">
+                Pin location
+              </p>
+              <div className="flex gap-1.5">
+                {ANCHOR_PRESETS.map((preset) => {
+                  const active = preset.id === anchorId;
+                  const shortLabel = preset.label
+                    .replace(" Surma Bank", "")
+                    .replace(" Bazar", "")
+                    .replace(" Town", "");
+                  return (
+                    <button
+                      key={preset.id}
+                      type="button"
+                      onClick={() => setAnchorId(preset.id)}
+                      aria-pressed={active}
+                      title={preset.label}
+                      className={`h-9 flex-1 rounded-xl px-2 text-[12.5px] transition-opacity hover:opacity-90 ${
+                        active
+                          ? "bg-[var(--accent-solid)] font-medium text-[var(--accent-solid-ink)]"
+                          : "bg-[var(--bg-elevated)]/85 text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                      }`}
+                    >
+                      {shortLabel}
+                    </button>
+                  );
+                })}
+              </div>
+              <p className="mt-2 font-mono text-[11px] tabular-nums text-[var(--text-muted)]">
+                {selectedAnchor.label} ·{" "}
+                {selectedAnchor.coordinates[1].toFixed(5)}° N,{" "}
+                {selectedAnchor.coordinates[0].toFixed(5)}° E
               </p>
             </div>
 
-            {/* Compact Detection List */}
-            <div className="divide-y divide-slate-400/10 rounded border border-slate-400/15 bg-[#050A12]/40">
-              {analysis.detections.map((det) => {
-                const style = getBoxStyle(det.label);
-                return (
-                  <div
-                    key={det.id}
-                    className="flex items-center justify-between px-2.5 py-1.5 font-mono text-[10px]"
-                  >
-                    <div className="flex items-center gap-2">
-                      <span
-                        className={`h-2 w-2 rounded-sm ${style.badgeBg}`}
-                      />
-                      <span className="uppercase tracking-wider text-slate-200">
-                        {det.label.replace("_", " ")}
-                      </span>
-                      {det.count > 1 && (
-                        <span className="text-slate-400 tabular-nums">
-                          ×{det.count}
-                        </span>
-                      )}
-                    </div>
-                    <span className="text-slate-300 tabular-nums">
-                      {Math.round(det.confidence * 100)}%
-                    </span>
-                  </div>
-                );
-              })}
-            </div>
-
-            {/* Anchor Preset Selector */}
-            <div className="flex flex-col gap-1">
-              <label
-                htmlFor="aerial-anchor-select"
-                className="flex items-center gap-1 text-[10px] font-medium uppercase tracking-[0.12em] text-slate-400"
+            {/* Pin + Re-scan */}
+            <div className="flex gap-2">
+              <button
+                type="button"
+                onClick={() => void handlePinToMap()}
+                disabled={pinning}
+                className="inline-flex h-10 flex-1 items-center justify-center gap-2 rounded-xl bg-[#EF5350] text-[13px] font-medium text-white transition-colors hover:bg-[#E53935] disabled:cursor-not-allowed disabled:opacity-60"
               >
-                <MapPin className="h-3 w-3 text-[#22D3EE]" strokeWidth={1.75} />
-                <span>Capture Location Anchor</span>
-              </label>
-              <select
-                id="aerial-anchor-select"
-                value={anchorId}
-                onChange={(e) => setAnchorId(e.target.value)}
-                className="h-8 w-full rounded border border-slate-400/20 bg-[#101A2B] px-2 font-mono text-[11px] text-[#F1F5F9] focus:border-[#22D3EE]/50 focus:outline-none"
+                {pinning ? (
+                  <>
+                    <Loader2 className="h-4 w-4 animate-spin" strokeWidth={2} />
+                    <span>Pinning to map…</span>
+                  </>
+                ) : (
+                  <>
+                    <MapPinPlus className="h-4 w-4" strokeWidth={1.75} />
+                    <span>Pin Detection to Map</span>
+                  </>
+                )}
+              </button>
+              <button
+                type="button"
+                onClick={handleClearRescan}
+                disabled={analyzing || pinning}
+                className="inline-flex h-10 items-center justify-center gap-1.5 rounded-xl bg-[var(--bg-elevated)] px-3.5 text-[13px] font-medium text-[var(--text-primary)] transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
               >
-                {ANCHOR_PRESETS.map((preset) => (
-                  <option key={preset.id} value={preset.id}>
-                    {preset.label} ({preset.coordinates[1].toFixed(3)},{" "}
-                    {preset.coordinates[0].toFixed(3)})
-                  </option>
-                ))}
-              </select>
+                <RotateCcw className="h-4 w-4" strokeWidth={1.75} />
+                <span>Re-scan</span>
+              </button>
             </div>
-
-            {/* Primary Pin-to-Map CTA */}
-            <button
-              type="button"
-              onClick={() => void handlePinToMap()}
-              disabled={pinning}
-              className="inline-flex h-9 w-full items-center justify-center gap-2 rounded border border-[#EF4444]/60 bg-[#EF4444] px-3 text-xs font-semibold text-[#F1F5F9] shadow-[0_0_16px_rgba(239,68,68,0.28)] hover:bg-[#DC2626] disabled:opacity-60 transition-colors"
-            >
-              {pinning ? (
-                <>
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" strokeWidth={2} />
-                  <span>Pinning SOS to Map…</span>
-                </>
-              ) : (
-                <>
-                  <CheckCircle2 className="h-3.5 w-3.5" strokeWidth={2} />
-                  <span>Pin Detection to Map</span>
-                </>
-              )}
-            </button>
           </div>
         )}
       </div>
