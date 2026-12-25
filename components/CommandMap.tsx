@@ -11,7 +11,7 @@ import {
   ScatterplotLayer,
   TextLayer,
 } from "@deck.gl/layers";
-import { Compass, Minus, Plus } from "lucide-react";
+import { Compass, Layers, Minus, Plus } from "lucide-react";
 import {
   ANCHORS,
   CORRIDOR_CENTER,
@@ -65,6 +65,153 @@ type MapTheme = keyof typeof BASEMAP_STYLES;
 function currentTheme(): MapTheme {
   if (typeof document === "undefined") return "dark";
   return document.documentElement.dataset.theme === "light" ? "light" : "dark";
+}
+
+
+/*
+  Matte Slate basemap treatment: recolor the OpenFreeMap style to the
+  app's theme tokens on every style load, and give waterways a soft
+  luminous glow so the Surma reads as the hero of the map. Visual only:
+  sources, geometry, picking, and deck.gl layers are untouched.
+*/
+function applyMatteSlate(map: maplibregl.Map, theme: MapTheme) {
+  const dark = theme === "dark";
+  const palette = dark
+    ? {
+        background: "#111518",
+        water: "#17384A",
+        river: "#38BDF8",
+        land: "#161B1E",
+        building: "#1C2226",
+        buildingOutline: "#2A3136",
+        roadMinor: "#232A2F",
+        roadMajor: "#2E363C",
+        roadCasing: "#1A2024",
+        boundary: "#2A3136",
+        label: "#9AA3A8",
+        labelHalo: "#111518",
+        waterLabel: "#7DD3FC",
+      }
+    : {
+        background: "#F4F6F7",
+        water: "#BFE3F2",
+        river: "#0284C7",
+        land: "#E8ECEF",
+        building: "#E2E8EC",
+        buildingOutline: "#CBD5DB",
+        roadMinor: "#FFFFFF",
+        roadMajor: "#FFFFFF",
+        roadCasing: "#D5DDE2",
+        boundary: "#B9C4CB",
+        label: "#4B555B",
+        labelHalo: "#F4F6F7",
+        waterLabel: "#0369A1",
+      };
+
+  const set = (id: string, prop: string, value: unknown) => {
+    if (map.getLayer(id)) {
+      try {
+        map.setPaintProperty(id, prop as never, value as never);
+      } catch {
+        /* layer variant without this paint property */
+      }
+    }
+  };
+
+  for (const layer of map.getStyle().layers ?? []) {
+    const id = layer.id;
+    if (layer.type === "background") set(id, "background-color", palette.background);
+    else if (id === "water") set(id, "fill-color", palette.water);
+    else if (id.startsWith("landcover") || id.startsWith("landuse"))
+      set(id, "fill-color", palette.land);
+    else if (id === "building") {
+      set(id, "fill-color", palette.building);
+      set(id, "fill-outline-color", palette.buildingOutline);
+    } else if (id.includes("casing")) set(id, "line-color", palette.roadCasing);
+    else if (id.includes("motorway") || id.includes("major"))
+      set(id, "line-color", palette.roadMajor);
+    else if (id.startsWith("highway") || id.startsWith("road") || id.startsWith("aeroway"))
+      set(id, "line-color", palette.roadMinor);
+    else if (id.startsWith("boundary")) {
+      set(id, "line-color", palette.boundary);
+      set(id, "line-opacity", 0.55);
+    } else if (id === "water_name") {
+      set(id, "text-color", palette.waterLabel);
+      set(id, "text-halo-color", palette.labelHalo);
+    } else if (id.startsWith("place") || id.startsWith("highway_name")) {
+      set(id, "text-color", palette.label);
+      set(id, "text-halo-color", palette.labelHalo);
+    }
+  }
+
+  // Luminous river: wide blurred glow under a crisp waterway line.
+  if (map.getLayer("waterway") && !map.getLayer("aquagrid-river-glow")) {
+    map.addLayer(
+      {
+        id: "aquagrid-river-glow",
+        type: "line",
+        source: "openmaptiles",
+        "source-layer": "waterway",
+        layout: { "line-cap": "round", "line-join": "round" },
+        paint: {
+          "line-color": palette.river,
+          "line-blur": 6,
+          "line-opacity": dark ? 0.35 : 0.22,
+          "line-width": [
+            "interpolate", ["linear"], ["zoom"],
+            8, 3, 12, 8, 16, 16,
+          ],
+        },
+      },
+      "waterway"
+    );
+  }
+  set("waterway", "line-color", palette.river);
+  set("waterway", "line-opacity", dark ? 0.85 : 0.9);
+  set("waterway", "line-width", [
+    "interpolate", ["linear"], ["zoom"],
+    8, 1, 12, 2.5, 16, 5,
+  ]);
+}
+
+/*
+  Dark Satellite Hybrid: Esri World Imagery (desaturated + darkened)
+  under the same matte labels, roads, and river glow. Built from the
+  dark vector style at runtime; attribution rides the source.
+*/
+async function buildSatelliteStyle(): Promise<maplibregl.StyleSpecification> {
+  const res = await fetch(BASEMAP_STYLES.dark);
+  const style = (await res.json()) as maplibregl.StyleSpecification;
+  style.sources = {
+    ...style.sources,
+    satellite: {
+      type: "raster",
+      tiles: [
+        "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",
+      ],
+      tileSize: 256,
+      maxzoom: 18,
+      attribution: "Esri World Imagery",
+    },
+  };
+  const kept = (style.layers ?? []).filter(
+    (layer) => layer.type !== "fill" || layer.id === "water"
+  );
+  style.layers = [
+    kept[0],
+    {
+      id: "satellite",
+      type: "raster",
+      source: "satellite",
+      paint: {
+        "raster-saturation": -0.55,
+        "raster-brightness-max": 0.62,
+        "raster-contrast": 0.08,
+      },
+    },
+    ...kept.slice(1),
+  ] as maplibregl.StyleSpecification["layers"];
+  return style;
 }
 
 let workerConfigured = false;
@@ -349,6 +496,8 @@ export default function CommandMap({
   const [animProgress, setAnimProgress] = useState(0);
   const [currentZoom, setCurrentZoom] = useState(CORRIDOR_ZOOM);
   const [mapTheme, setMapTheme] = useState<MapTheme>("dark");
+  const [satellite, setSatellite] = useState(false);
+  const satelliteRef = useRef(false);
   const hasMountedPresetRef = useRef(false);
 
   useEffect(() => {
@@ -487,6 +636,9 @@ export default function CommandMap({
     });
 
     map.addControl(overlay);
+    map.on("style.load", () =>
+      applyMatteSlate(map, satelliteRef.current ? "dark" : currentTheme())
+    );
 
     const handleZoom = () => {
       setCurrentZoom(map.getZoom());
@@ -524,7 +676,7 @@ export default function CommandMap({
     const observer = new MutationObserver(() => {
       const next = currentTheme();
       setMapTheme((prev) => {
-        if (prev !== next) {
+        if (prev !== next && !satelliteRef.current) {
           mapRef.current?.setStyle(BASEMAP_STYLES[next]);
         }
         return next;
@@ -536,6 +688,28 @@ export default function CommandMap({
     });
     return () => observer.disconnect();
   }, []);
+
+  // Satellite toggle: swap basemap only; overlay, camera, data untouched.
+  useEffect(() => {
+    satelliteRef.current = satellite;
+    const map = mapRef.current;
+    if (!map) return;
+    let cancelled = false;
+    if (satellite) {
+      buildSatelliteStyle()
+        .then((style) => {
+          if (!cancelled) map.setStyle(style);
+        })
+        .catch(() => {
+          /* keep current basemap if imagery style fails to load */
+        });
+    } else {
+      map.setStyle(BASEMAP_STYLES[currentTheme()]);
+    }
+    return () => {
+      cancelled = true;
+    };
+  }, [satellite]);
 
   // Build & push deck.gl layers
   const layers = useMemo(() => {
@@ -550,33 +724,42 @@ export default function CommandMap({
       filled: true,
       stroked: false,
       getPolygon: (d) => d.coordinates,
-      getFillColor: [56, 189, 248, 26],
+      getFillColor: (d) => {
+        const depth = Math.max(0, floodLevelM - d.thresholdM);
+        return [56, 189, 248, Math.min(88, 30 + depth * 42)];
+      },
+      updateTriggers: { getFillColor: [floodLevelM] },
       pickable: false,
     });
 
-    // Dashed hairline perimeter around each active flood zone.
-    const floodPerimeterPaths = activeFloodStages.flatMap((stage) =>
-      buildDashedSegments(stage.coordinates[0] ?? [], 0).map((seg) => ({
-        path: seg,
-      }))
-    );
-    const floodPerimeterLayer = new PathLayer<{ path: [number, number, number][] }>({
+    // Dotted perimeter: soft round dots sampled along each stage edge.
+    const floodPerimeterDots = activeFloodStages.flatMap((stage) => {
+      const metrics = buildPathMetrics(stage.coordinates[0] ?? []);
+      if (metrics.totalDist <= 1e-6) return [];
+      const spacing = 0.011;
+      const dots: { position: [number, number] }[] = [];
+      for (let d = 0; d < metrics.totalDist; d += spacing) {
+        const p = interpolateAlongMetrics(metrics, d / metrics.totalDist);
+        if (p) dots.push({ position: [p[0], p[1]] });
+      }
+      return dots;
+    });
+    const floodPerimeterLayer = new ScatterplotLayer<{ position: [number, number] }>({
       id: "flood-perimeter",
-      data: floodPerimeterPaths,
-      visible: floodPerimeterPaths.length > 0,
-      widthUnits: "pixels",
-      widthMinPixels: 1.2,
-      capRounded: true,
+      data: floodPerimeterDots,
+      visible: floodPerimeterDots.length > 0,
+      radiusUnits: "pixels",
       parameters: { depthCompare: "always" },
-      getPath: (d) => d.path,
-      getColor: [125, 211, 252, 150],
+      getPosition: (d) => d.position,
+      getRadius: 1.7,
+      getFillColor: [125, 211, 252, 200],
       pickable: false,
     });
 
     const floodDotLayer = new ScatterplotLayer<FloodDot>({
       id: "flood-dot-grid",
       data: floodDots,
-      visible: floodDots.length > 0,
+      visible: false,
       radiusUnits: "pixels",
       parameters: { depthCompare: "always" },
       getPosition: (d) => d.position,
@@ -999,6 +1182,20 @@ export default function CommandMap({
       <div className="absolute right-4 bottom-6 z-20 flex flex-col gap-1.5">
         <button
           type="button"
+          aria-label={satellite ? "Switch to map view" : "Switch to satellite view"}
+          aria-pressed={satellite}
+          title={satellite ? "Map" : "Satellite"}
+          onClick={() => setSatellite((v) => !v)}
+          className={
+            satellite
+              ? "flex h-10 w-10 items-center justify-center rounded-xl bg-[var(--accent-solid)] text-[var(--accent-solid-ink)] shadow-[inset_0_0_0_1px_var(--hairline)] backdrop-blur-sm transition-colors"
+              : zoomButtonClass
+          }
+        >
+          <Layers className="h-[18px] w-[18px]" strokeWidth={1.75} />
+        </button>
+        <button
+          type="button"
           aria-label="Zoom in"
           title="Zoom in"
           onClick={() => mapRef.current?.zoomIn({ duration: 300 })}
@@ -1081,12 +1278,10 @@ export default function CommandMap({
             Submerged road
           </span>
           <span className="col-span-2 flex items-center gap-2">
-            <span className="flex gap-[3px]" aria-hidden="true">
-              <span className="h-1.5 w-1.5 rounded-full bg-[#3DD68C]" />
-              <span className="h-1.5 w-1.5 rounded-full bg-[#38BDF8]" />
-              <span className="h-1.5 w-1.5 rounded-full bg-[#F59E0B]" />
-              <span className="h-1.5 w-1.5 rounded-full bg-[#F05252]" />
-            </span>
+            <span
+              className="h-1.5 w-9 rounded-full bg-gradient-to-r from-[#38BDF8]/25 via-[#38BDF8]/60 to-[#38BDF8]"
+              aria-hidden="true"
+            />
             Flood extent, shallow to deep
           </span>
         </div>

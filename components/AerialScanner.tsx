@@ -536,7 +536,7 @@ export default function AerialScanner({
   return (
     <aside
       aria-label="Aerial AI Scanner"
-      className="absolute bottom-[84px] right-3 top-1.5 z-30 flex w-[388px] max-w-[calc(100vw-24px)] flex-col overflow-hidden rounded-3xl border border-[var(--hairline)] bg-[var(--bg-surface)]/95 text-[var(--text-primary)] shadow-2xl backdrop-blur-sm"
+      className="absolute right-3 top-1.5 max-h-[calc(100%-90px)] z-30 flex w-[388px] max-w-[calc(100vw-24px)] flex-col overflow-hidden rounded-3xl border border-[var(--hairline)] bg-[var(--bg-surface)]/95 text-[var(--text-primary)] shadow-2xl backdrop-blur-sm"
     >
       <div className="flex shrink-0 items-center justify-between gap-3 px-4 pb-3 pt-4">
         <div className="flex min-w-0 items-center gap-3">
