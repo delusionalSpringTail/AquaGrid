@@ -236,7 +236,7 @@ interface EdgeSegment {
   name?: string;
   mode: CorridorEdge["mode"];
   floodThresholdM: number;
-  path: [[number, number], [number, number]];
+  path: [number, number][];
 }
 
 interface HubMarker {
@@ -428,7 +428,7 @@ function pointInRing(pt: [number, number], ring: [number, number][]): boolean {
  * coral-red where water stands deepest above a zone's threshold.
  * Spacing is fixed in degrees; total is capped for the HD 620.
  */
-const MAX_FLOOD_DOTS = 2600;
+const MAX_FLOOD_DOTS = 1400;
 function buildFloodDots(activeStages: FloodStage[], floodLevelM: number): FloodDot[] {
   const dots: FloodDot[] = [];
   const stepLng = 0.013;
@@ -521,7 +521,7 @@ export default function CommandMap({
         name: edge.name,
         mode: edge.mode,
         floodThresholdM: edge.floodThresholdM,
-        path: [a, b],
+        path: edge.geometry && edge.geometry.length >= 2 ? edge.geometry : [a, b],
       });
     }
     return out;

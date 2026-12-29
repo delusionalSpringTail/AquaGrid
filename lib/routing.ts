@@ -1,5 +1,5 @@
 import crypto from "node:crypto";
-import { distance } from "@turf/turf";
+import { distance, length, lineString } from "@turf/turf";
 import { CORRIDOR_GRAPH, DEPOTS, SHELTERS } from "./corridor-data";
 import { availableBeds } from "./facilities";
 import type {
@@ -65,9 +65,13 @@ for (const edge of CORRIDOR_GRAPH.edges) {
   const fromNode = NODE_MAP.get(edge.from);
   const toNode = NODE_MAP.get(edge.to);
   if (!fromNode || !toNode) continue;
-  const lengthKm = distance(fromNode.coordinates, toNode.coordinates, {
-    units: "kilometers",
-  });
+  // True curved travel distance from baked OSM/OSRM geometry.
+  const lengthKm =
+    edge.geometry && edge.geometry.length >= 2
+      ? length(lineString(edge.geometry), { units: "kilometers" })
+      : distance(fromNode.coordinates, toNode.coordinates, {
+          units: "kilometers",
+        });
   ADJACENCY.get(edge.from)?.push({ to: edge.to, edge, lengthKm });
   ADJACENCY.get(edge.to)?.push({ to: edge.from, edge, lengthKm });
 }
@@ -83,12 +87,34 @@ function coordsEqual(a: [number, number], b: [number, number]): boolean {
 function spliceRoute(
   startCoord: [number, number],
   nodeIds: string[],
-  endCoord: [number, number]
+  endCoord: [number, number],
+  edges: CorridorEdge[] = []
 ): [number, number][] {
   const raw: [number, number][] = [startCoord];
-  for (const id of nodeIds) {
-    const node = NODE_MAP.get(id);
-    if (node) raw.push(node.coordinates);
+  if (edges.length > 0 && nodeIds.length > 1) {
+    for (let i = 0; i < edges.length; i += 1) {
+      const edge = edges[i];
+      const fromId = nodeIds[i];
+      const geometry =
+        edge.geometry && edge.geometry.length >= 2
+          ? edge.from === fromId
+            ? edge.geometry
+            : [...edge.geometry].reverse()
+          : [
+              NODE_MAP.get(edge.from)?.coordinates ?? startCoord,
+              NODE_MAP.get(edge.to)?.coordinates ?? endCoord,
+            ];
+      const oriented =
+        edge.from === fromId ? geometry : [...geometry].reverse();
+      // Avoid double-reversing when geometry already oriented above.
+      const segment = edge.geometry ? geometry : oriented;
+      for (const pt of segment) raw.push(pt);
+    }
+  } else {
+    for (const id of nodeIds) {
+      const node = NODE_MAP.get(id);
+      if (node) raw.push(node.coordinates);
+    }
   }
   raw.push(endCoord);
 
@@ -505,8 +531,8 @@ export function computeRescueDispatch({
   }
 
   // Splice exact depot, alert, and shelter coordinates onto polylines
-  const inboundRoute = spliceRoute(depot.coordinates, inbound.nodeIds, alertCoord);
-  const outboundRoute = spliceRoute(alertCoord, outbound.nodeIds, shelter.coordinates);
+  const inboundRoute = spliceRoute(depot.coordinates, inbound.nodeIds, alertCoord, inbound.edges);
+  const outboundRoute = spliceRoute(alertCoord, outbound.nodeIds, shelter.coordinates, outbound.edges);
 
   const inboundKm = polylineDistanceKm(inboundRoute);
   const outboundKm = polylineDistanceKm(outboundRoute);
@@ -537,6 +563,7 @@ export function computeRescueDispatch({
     skippedShelterName: selection.skippedShelterName,
     allSheltersFull: selection.allSheltersFull,
     fleetExhausted: selection.fleetExhausted,
+    geometrySource: "osm-baked",
     updatedAt: new Date().toISOString(),
   };
 }

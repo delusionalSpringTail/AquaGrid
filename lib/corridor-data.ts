@@ -6,6 +6,14 @@ import type {
   Shelter,
   SosAlert,
 } from "./types";
+import {
+  EDGE_GEOMETRY,
+  FLOOD_BUFFER_RADII_KM,
+  FLOOD_BUFFER_RINGS,
+  SURMA_RIVER_CENTERLINE,
+} from "./corridor-geometry.generated";
+
+export { SURMA_RIVER_CENTERLINE, FLOOD_BUFFER_RADII_KM };
 
 export const CORRIDOR_CENTER: [number, number] = [91.635, 24.975];
 export const CORRIDOR_ZOOM = 9.7;
@@ -117,7 +125,7 @@ export const SHELTERS: Shelter[] = [
 
 // 6 nested/expandable GeoJSON flood-zone Polygons along the Surma River corridor
 // As flood water level rises from 0.4m to 2.5m+, progressively wider basins activate.
-export const FLOOD_STAGES: FloodStage[] = [
+const FLOOD_STAGE_DEFS: FloodStage[] = [
   {
     id: "flood-stage-1",
     name: "Surma River Inner Channel",
@@ -287,7 +295,7 @@ export const FLOOD_STAGES: FloodStage[] = [
 // - Main low-lying Surma highway edges flood first (0.8m - 1.3m)
 // - Elevated northern/southern bypass roads hold up longer (2.1m - 2.9m)
 // - Surma River waterway edges remain passable by boat at all flood stages (99m)
-export const CORRIDOR_GRAPH: CorridorGraph = {
+const CORRIDOR_GRAPH_DEFS: CorridorGraph = {
   nodes: [
     // Sylhet Urban & High Ground (6)
     { id: "n-syl-center", name: "Sylhet City Center", coordinates: [91.8685, 24.8992], kind: "hub", elevationM: 10.5 },
@@ -384,6 +392,25 @@ export const CORRIDOR_GRAPH: CorridorGraph = {
     { id: "e-riv-13", from: "n-osmani", to: "n-keane", name: "Osmani Emergency Boat Approach", floodThresholdM: 99, mode: "both" },
     { id: "e-riv-14", from: "n-riv-syl-west", to: "n-gobindaganj", name: "Gobindaganj Flood Channel", floodThresholdM: 99, mode: "water" },
   ],
+};
+
+/*
+  Flood stages keep their original ids/names/thresholds, but their
+  polygons are now buffered corridors hugging the real winding Surma
+  centerline (see lib/corridor-geometry.generated.ts).
+*/
+export const FLOOD_STAGES: FloodStage[] = FLOOD_STAGE_DEFS.map((stage, i) => ({
+  ...stage,
+  coordinates: [FLOOD_BUFFER_RINGS[i] ?? stage.coordinates[0]],
+}));
+
+/** Graph edges carry baked real OSM/OSRM curved geometry. */
+export const CORRIDOR_GRAPH: CorridorGraph = {
+  nodes: CORRIDOR_GRAPH_DEFS.nodes,
+  edges: CORRIDOR_GRAPH_DEFS.edges.map((edge) => ({
+    ...edge,
+    geometry: EDGE_GEOMETRY[edge.id],
+  })),
 };
 
 function isoMinutesAgo(minutes: number): string {

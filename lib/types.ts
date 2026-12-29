@@ -60,6 +60,7 @@ export interface RescueDispatch {
   skippedShelterName?: string;
   allSheltersFull?: boolean;
   fleetExhausted?: boolean;
+  geometrySource?: "osm-baked" | "osrm-live" | "local-fallback";
   updatedAt?: string;
 }
 
@@ -127,6 +128,8 @@ export interface CorridorEdge {
   name?: string;
   floodThresholdM: number;
   mode: CorridorEdgeMode;
+  /** Baked real OSM/OSRM polyline [lng, lat][], from -> to. */
+  geometry?: [number, number][];
 }
 
 export interface CorridorGraph {

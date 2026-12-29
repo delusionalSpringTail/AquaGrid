@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { ObjectId, type Filter } from "mongodb";
 import { availableBeds, loadFacilities, releaseReservation, saveFacilities } from "@/lib/facilities";
 import { getDatabase } from "@/lib/mongodb";
+import { snapConnectorOsrm } from "@/lib/osrm-snap";
 import { computeRescueDispatch, type PreferredDispatchMode } from "@/lib/routing";
 import type { RescueDispatch, SosAlert } from "@/lib/types";
 
@@ -129,6 +130,34 @@ export async function POST(req: Request) {
     preferredMode,
     facilities,
   });
+
+  // Optional live OSRM snap of the short pin connector legs (ROAD only).
+  // A* corridor, capacity, and fleet decisions above are untouched; any
+  // OSRM failure silently keeps the baked local connector.
+  if (dispatch.vehicleMode === "ROAD") {
+    const alertCoord = alert.location.coordinates;
+    const inbound = dispatch.inboundRoute;
+    const outbound = dispatch.outboundRoute;
+    if (inbound.length >= 2) {
+      const anchor = inbound[inbound.length - 2];
+      const snapped = await snapConnectorOsrm(anchor, alertCoord);
+      if (snapped) {
+        dispatch.inboundRoute = [...inbound.slice(0, -2), ...snapped];
+        dispatch.geometrySource = "osrm-live";
+      }
+    }
+    if (outbound.length >= 2) {
+      const anchor = outbound[1];
+      const snapped = await snapConnectorOsrm(alertCoord, anchor);
+      if (snapped) {
+        dispatch.outboundRoute = [...snapped, ...outbound.slice(2)];
+        dispatch.geometrySource = "osrm-live";
+      }
+    }
+    if (dispatch.geometrySource !== "osrm-live") {
+      dispatch.geometrySource = "osm-baked";
+    }
+  }
 
   // Apply the new reservation exactly once.
   const depotFacility = facilities.depots.find((d) => d.id === dispatch.depotId);
