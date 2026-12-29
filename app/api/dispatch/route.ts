@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { ObjectId, type Filter } from "mongodb";
+import { availableBeds, loadFacilities, releaseReservation, saveFacilities } from "@/lib/facilities";
 import { getDatabase } from "@/lib/mongodb";
 import { computeRescueDispatch, type PreferredDispatchMode } from "@/lib/routing";
 import type { RescueDispatch, SosAlert } from "@/lib/types";
@@ -83,7 +84,8 @@ export async function POST(req: Request) {
       ? body.preferredMode
       : "AUTO";
 
-  const { mode, db, mem } = await getDatabase();
+  const dbResult = await getDatabase();
+  const { mode, db, mem } = dbResult;
   let alert: SosAlert | null = null;
 
   if (mode === "mongodb" && db) {
@@ -99,11 +101,56 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: "SOS alert not found" }, { status: 404 });
   }
 
+  const facilities = await loadFacilities(dbResult);
+
+  // Release any prior active reservation for this alert first, so
+  // recalculating never double-counts beds or drains the fleet.
+  let priorDispatch: RescueDispatch | null = null;
+  if (mode === "mongodb" && db) {
+    priorDispatch = await db
+      .collection<RescueDispatch>("rescue_dispatches")
+      .find({ alertId })
+      .sort({ createdAt: -1 })
+      .limit(1)
+      .next();
+  } else {
+    priorDispatch =
+      [...mem.rescue_dispatches]
+        .filter((d) => d.alertId === alertId)
+        .sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0] ?? null;
+  }
+  if (priorDispatch && !priorDispatch.shelterArrived) {
+    releaseReservation(facilities, priorDispatch);
+  }
+
   const dispatch = computeRescueDispatch({
     alert,
     floodLevelM: rawFlood,
     preferredMode,
+    facilities,
   });
+
+  // Apply the new reservation exactly once.
+  const depotFacility = facilities.depots.find((d) => d.id === dispatch.depotId);
+  const shelterFacility = facilities.shelters.find((sh) => sh.id === dispatch.shelterId);
+  dispatch.vehicleType = dispatch.vehicleMode;
+  dispatch.vehicleReserved = false;
+  dispatch.reservedHeadcount = 0;
+  if (depotFacility && !dispatch.fleetExhausted) {
+    if (dispatch.vehicleMode === "BOAT" && depotFacility.boatsAvailable > 0) {
+      depotFacility.boatsAvailable -= 1;
+      dispatch.vehicleReserved = true;
+    } else if (dispatch.vehicleMode === "ROAD" && depotFacility.trucksAvailable > 0) {
+      depotFacility.trucksAvailable -= 1;
+      dispatch.vehicleReserved = true;
+    }
+  }
+  if (shelterFacility) {
+    const reserve = Math.min(alert.headcount, availableBeds(shelterFacility));
+    shelterFacility.reserved += reserve;
+    dispatch.reservedHeadcount = reserve;
+  }
+  const savedFacilities = await saveFacilities(dbResult, facilities);
 
   let updatedAlert: SosAlert = { ...alert, status: "DISPATCHED" };
 
@@ -132,6 +179,10 @@ export async function POST(req: Request) {
     {
       dispatch,
       alert: updatedAlert,
+      facilities: savedFacilities,
+      depotFleetSnapshot: savedFacilities.depots.find((d) => d.id === dispatch.depotId) ?? null,
+      shelterCapacitySnapshot:
+        savedFacilities.shelters.find((sh) => sh.id === dispatch.shelterId) ?? null,
       storageMode: mode,
     },
     { status: 201 }

@@ -8,7 +8,7 @@ export type StorageMode = "mongodb" | "memory";
 
 export type AiSource = "gemini" | "fallback";
 
-export type AlertSource = "citizen" | "aerial" | "seed";
+export type AlertSource = "citizen" | "aerial" | "seed" | "sms" | "mesh";
 
 export interface GeoPoint {
   type: "Point";
@@ -29,6 +29,7 @@ export interface SosAlert {
   summary: string;
   aiSource: AiSource;
   source: AlertSource;
+  clientRequestId?: string;
   status: AlertStatus;
   createdAt: string; // ISO string
 }
@@ -50,6 +51,45 @@ export interface RescueDispatch {
   inboundRoute: [number, number][]; // depot -> SOS
   outboundRoute: [number, number][]; // SOS -> nearest dry shelter
   createdAt: string;
+  // Facility reservation bookkeeping (idempotency)
+  vehicleType?: VehicleMode;
+  reservedHeadcount?: number;
+  vehicleReserved?: boolean;
+  shelterArrived?: boolean;
+  shelterRerouted?: boolean;
+  skippedShelterName?: string;
+  allSheltersFull?: boolean;
+  fleetExhausted?: boolean;
+  updatedAt?: string;
+}
+
+export type OccupancyState = "OPEN" | "NEAR_FULL" | "FULL";
+
+export interface ShelterFacility {
+  id: string;
+  name: string;
+  shortName: string;
+  coords: [number, number];
+  capacity: number;
+  occupied: number;
+  reserved: number;
+}
+
+export interface DepotFacility {
+  id: string;
+  name: string;
+  shortName: string;
+  coords: [number, number];
+  boatsTotal: number;
+  boatsAvailable: number;
+  trucksTotal: number;
+  trucksAvailable: number;
+}
+
+export interface FacilitiesState {
+  shelters: ShelterFacility[];
+  depots: DepotFacility[];
+  updatedAt: string;
 }
 
 export interface FrameDetection {

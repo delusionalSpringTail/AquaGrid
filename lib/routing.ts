@@ -1,8 +1,10 @@
 import crypto from "node:crypto";
 import { distance } from "@turf/turf";
 import { CORRIDOR_GRAPH, DEPOTS, SHELTERS } from "./corridor-data";
+import { availableBeds } from "./facilities";
 import type {
   CorridorEdge,
+  FacilitiesState,
   CorridorNode,
   Depot,
   RescueDispatch,
@@ -17,6 +19,19 @@ export interface ComputeDispatchInput {
   alert: SosAlert;
   floodLevelM: number;
   preferredMode?: PreferredDispatchMode;
+  facilities?: FacilitiesState;
+}
+
+interface Selection {
+  depot: Depot;
+  inbound: PathResult;
+  shelter: Shelter;
+  outbound: PathResult;
+  shelterRerouted: boolean;
+  skippedShelterName?: string;
+  allSheltersFull: boolean;
+  fleetExhausted: boolean;
+  fleetNote?: string;
 }
 
 interface AdjacencyEntry {
@@ -232,46 +247,57 @@ function findPathAStar(
 function findBestDepotAndShelter(
   alertNodeId: string,
   mode: VehicleMode,
-  floodLevelM: number
-): {
-  depot: Depot;
-  inbound: PathResult;
-  shelter: Shelter;
-  outbound: PathResult;
-} | null {
-  let bestDepot: Depot | null = null;
-  let bestInbound: PathResult | null = null;
-
-  for (const depot of DEPOTS) {
+  floodLevelM: number,
+  facilities?: FacilitiesState,
+  headcount = 1
+): Selection | null {
+  const depotCandidates = DEPOTS.map((depot) => {
     const path = findPathAStar(depot.nodeId, alertNodeId, mode, floodLevelM, false);
-    if (!path) continue;
-    if (!bestInbound || path.cost < bestInbound.cost) {
-      bestInbound = path;
-      bestDepot = depot;
-    }
-  }
+    const facility = facilities?.depots.find((d) => d.id === depot.id);
+    const available = facility
+      ? mode === "BOAT"
+        ? facility.boatsAvailable
+        : facility.trucksAvailable
+      : 1;
+    return path ? { depot, path, available } : null;
+  }).filter((c): c is NonNullable<typeof c> => c !== null);
+  if (depotCandidates.length === 0) return null;
+  depotCandidates.sort((a, b) => a.path.cost - b.path.cost);
 
-  if (!bestDepot || !bestInbound) return null;
+  const withVehicle = depotCandidates.filter((c) => c.available > 0);
+  const fleetExhausted = withVehicle.length === 0;
+  const chosenDepot = withVehicle[0] ?? depotCandidates[0];
+  const fleetNote =
+    !fleetExhausted && depotCandidates[0].available === 0
+      ? `Nearest depot has 0 ${mode === "BOAT" ? "boats" : "trucks"} available → Dispatched from ${chosenDepot.depot.name}`
+      : undefined;
 
-  let bestShelter: Shelter | null = null;
-  let bestOutbound: PathResult | null = null;
-
-  for (const shelter of SHELTERS) {
+  const shelterCandidates = SHELTERS.map((shelter) => {
     const path = findPathAStar(alertNodeId, shelter.nodeId, mode, floodLevelM, false);
-    if (!path) continue;
-    if (!bestOutbound || path.cost < bestOutbound.cost) {
-      bestOutbound = path;
-      bestShelter = shelter;
-    }
-  }
+    const facility = facilities?.shelters.find((sh) => sh.id === shelter.id);
+    const beds = facility ? availableBeds(facility) : headcount;
+    return path ? { shelter, path, beds, facility } : null;
+  }).filter((c): c is NonNullable<typeof c> => c !== null);
+  if (shelterCandidates.length === 0) return null;
+  shelterCandidates.sort((a, b) => a.path.cost - b.path.cost);
 
-  if (!bestShelter || !bestOutbound) return null;
+  const closest = shelterCandidates[0];
+  const fitsAll = shelterCandidates.filter((c) => c.beds >= headcount);
+  const fitsSome = shelterCandidates.filter((c) => c.beds > 0);
+  const chosenShelter = fitsAll[0] ?? fitsSome[0] ?? closest;
+  const allSheltersFull = fitsSome.length === 0;
+  const shelterRerouted = chosenShelter.shelter.id !== closest.shelter.id;
 
   return {
-    depot: bestDepot,
-    inbound: bestInbound,
-    shelter: bestShelter,
-    outbound: bestOutbound,
+    depot: chosenDepot.depot,
+    inbound: chosenDepot.path,
+    shelter: chosenShelter.shelter,
+    outbound: chosenShelter.path,
+    shelterRerouted,
+    skippedShelterName: shelterRerouted ? closest.shelter.name : undefined,
+    allSheltersFull,
+    fleetExhausted,
+    fleetNote,
   };
 }
 
@@ -303,6 +329,7 @@ export function computeRescueDispatch({
   alert,
   floodLevelM,
   preferredMode = "AUTO",
+  facilities,
 }: ComputeDispatchInput): RescueDispatch {
   const safeFloodM = Number.isFinite(floodLevelM) ? Math.max(0, floodLevelM) : 0;
   const alertCoord = alert.location.coordinates;
@@ -314,15 +341,30 @@ export function computeRescueDispatch({
 
   let selection =
     vehicleMode === "ROAD"
-      ? findBestDepotAndShelter(effectiveAlertNodeId, "ROAD", safeFloodM)
+      ? findBestDepotAndShelter(effectiveAlertNodeId, "ROAD", safeFloodM, facilities, alert.headcount)
       : null;
+
+  if (selection?.fleetExhausted && preferredMode === "AUTO") {
+    const boatSelection = findBestDepotAndShelter(
+      effectiveAlertNodeId,
+      "BOAT",
+      safeFloodM,
+      facilities,
+      alert.headcount
+    );
+    if (boatSelection && !boatSelection.fleetExhausted) {
+      vehicleMode = "BOAT";
+      autoSwitchedToBoat = true;
+      selection = boatSelection;
+    }
+  }
 
   if (!selection) {
     if (preferredMode !== "BOAT") {
       autoSwitchedToBoat = true;
     }
     vehicleMode = "BOAT";
-    selection = findBestDepotAndShelter(effectiveAlertNodeId, "BOAT", safeFloodM);
+    selection = findBestDepotAndShelter(effectiveAlertNodeId, "BOAT", safeFloodM, facilities, alert.headcount);
 
     // Edge case: forced BOAT mode for a high-ground alert at low flood level
     // Snap to the nearest water-accessible corridor node and splice exact alert coord.
@@ -335,7 +377,7 @@ export function computeRescueDispatch({
       if (boatNodes.length > 0) {
         const nearestBoatNode = snapToNearestNode(alertCoord, boatNodes);
         effectiveAlertNodeId = nearestBoatNode.id;
-        selection = findBestDepotAndShelter(effectiveAlertNodeId, "BOAT", safeFloodM);
+        selection = findBestDepotAndShelter(effectiveAlertNodeId, "BOAT", safeFloodM, facilities, alert.headcount);
       }
     }
   }
@@ -381,6 +423,10 @@ export function computeRescueDispatch({
   }
 
   const { depot, inbound, shelter, outbound } = selection;
+  const shelterFacility = facilities?.shelters.find((sh) => sh.id === shelter.id);
+  const skippedFacility = selection.skippedShelterName
+    ? facilities?.shelters.find((sh) => sh.name === selection.skippedShelterName)
+    : undefined;
 
   // Compare against dry-baseline shortest paths (ignoring flood thresholds)
   const baselineInbound = findPathAStar(
@@ -447,6 +493,17 @@ export function computeRescueDispatch({
     routeReason = "Primary dry corridor road route";
   }
 
+  if (selection.shelterRerouted && skippedFacility && shelterFacility) {
+    routeReason = `${skippedFacility.shortName} full (${skippedFacility.occupied + skippedFacility.reserved}/${skippedFacility.capacity}) → Rerouted to ${shelterFacility.shortName} (${availableBeds(shelterFacility)} beds open)`;
+  } else if (selection.allSheltersFull) {
+    routeReason = "All shelters at full capacity — overflow coordination required";
+  } else if (selection.fleetNote) {
+    routeReason = selection.fleetNote;
+  }
+  if (selection.fleetExhausted) {
+    routeReason = `No ${vehicleMode === "BOAT" ? "boats" : "trucks"} available at any depot — fleet exhausted`;
+  }
+
   // Splice exact depot, alert, and shelter coordinates onto polylines
   const inboundRoute = spliceRoute(depot.coordinates, inbound.nodeIds, alertCoord);
   const outboundRoute = spliceRoute(alertCoord, outbound.nodeIds, shelter.coordinates);
@@ -475,5 +532,11 @@ export function computeRescueDispatch({
     inboundRoute,
     outboundRoute,
     createdAt: new Date().toISOString(),
+    vehicleType: vehicleMode,
+    shelterRerouted: selection.shelterRerouted,
+    skippedShelterName: selection.skippedShelterName,
+    allSheltersFull: selection.allSheltersFull,
+    fleetExhausted: selection.fleetExhausted,
+    updatedAt: new Date().toISOString(),
   };
 }

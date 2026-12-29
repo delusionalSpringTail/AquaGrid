@@ -1,13 +1,16 @@
 import { NextResponse } from "next/server";
 import { createSeedAlerts } from "@/lib/corridor-data";
+import { resetFacilities } from "@/lib/facilities";
 import { getDatabase } from "@/lib/mongodb";
 import type { RescueDispatch, SosAlert } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
 
 export async function POST() {
-  const { mode, db, mem } = await getDatabase();
+  const dbResult = await getDatabase();
+  const { mode, db, mem } = dbResult;
   const seedAlerts = createSeedAlerts();
+  const facilities = await resetFacilities(dbResult);
 
   if (mode === "mongodb" && db) {
     const sosCol = db.collection<SosAlert>("sos_alerts");
@@ -24,6 +27,7 @@ export async function POST() {
     ok: true,
     seededCount: seedAlerts.length,
     alerts: seedAlerts,
+    facilities,
     storageMode: mode,
     updatedAt: new Date().toISOString(),
   });

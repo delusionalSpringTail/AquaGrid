@@ -24,7 +24,7 @@ import {
   X,
 } from "lucide-react";
 import type { PreferredDispatchMode } from "@/lib/routing";
-import type { PriorityLevel, RescueDispatch, SosAlert } from "@/lib/types";
+import type { FacilitiesState, PriorityLevel, RescueDispatch, SosAlert } from "@/lib/types";
 
 type FilterTab = "ALL" | PriorityLevel;
 
@@ -38,6 +38,7 @@ export interface DispatchPanelProps {
 export interface DispatchDetailCardProps {
   alert: SosAlert;
   activeDispatch: RescueDispatch | null;
+  facilities?: FacilitiesState | null;
   preferredMode: PreferredDispatchMode;
   onChangeMode: (mode: PreferredDispatchMode) => void;
   onDispatch: (alertId: string, mode?: PreferredDispatchMode) => void;
@@ -330,6 +331,7 @@ function MicroStat({
 export function DispatchDetailCard({
   alert,
   activeDispatch,
+  facilities = null,
   preferredMode,
   onChangeMode,
   onDispatch,
@@ -600,6 +602,44 @@ export function DispatchDetailCard({
                 {isBoat ? "Boat" : "Road"}
               </span>
             </div>
+
+
+            {(() => {
+              const depotF = facilities?.depots.find((d) => d.id === activeDispatch.depotId);
+              const shelterF = facilities?.shelters.find((sh) => sh.id === activeDispatch.shelterId);
+              const bedsUsed = shelterF ? shelterF.occupied + shelterF.reserved : 0;
+              const bedsPct = shelterF ? Math.min(100, (bedsUsed / shelterF.capacity) * 100) : 0;
+              const bedsColor = !shelterF ? "#38BDF8" : bedsUsed >= shelterF.capacity ? "#EF5350" : bedsPct >= 80 ? "#F59E0B" : "#38BDF8";
+              return (
+                <div className="space-y-1.5 text-[11.5px] tabular-nums text-[var(--text-secondary)]">
+                  {depotF && (
+                    <p>
+                      {depotF.shortName} · {isBoat ? `${depotF.boatsAvailable} boats left` : `${depotF.trucksAvailable} trucks left`}
+                    </p>
+                  )}
+                  {shelterF && (
+                    <div>
+                      <p>{shelterF.shortName} · {bedsUsed} / {shelterF.capacity} beds</p>
+                      <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-[var(--bg-surface)]">
+                        <div className="h-full rounded-full" style={{ width: `${bedsPct}%`, backgroundColor: bedsColor }} />
+                      </div>
+                    </div>
+                  )}
+                  {activeDispatch.shelterRerouted && (
+                    <p className="rounded-xl bg-[#F59E0B]/10 px-2.5 py-2 text-[#F59E0B]">
+                      {activeDispatch.routeReason ?? "Rerouted to open shelter with available beds"}
+                    </p>
+                  )}
+                  {(activeDispatch.allSheltersFull || activeDispatch.fleetExhausted) && (
+                    <p className="rounded-xl bg-[#EF5350]/12 px-2.5 py-2 text-[#EF5350]">
+                      {activeDispatch.allSheltersFull
+                        ? "All shelters at full capacity — overflow coordination required"
+                        : "No vehicles available at any depot — fleet exhausted"}
+                    </p>
+                  )}
+                </div>
+              );
+            })()}
 
             {isBoat
               ? (activeDispatch.rerouted || activeDispatch.routeReason) && (

@@ -27,6 +27,7 @@ import type {
   FloodStage,
   RescueDispatch,
   Shelter,
+  FacilitiesState,
   SosAlert,
 } from "@/lib/types";
 
@@ -41,6 +42,7 @@ export interface CommandMapProps {
   selectedAlertId?: string | null;
   onSelectAlert: (alert: SosAlert) => void;
   activeDispatch?: RescueDispatch | null;
+  facilities?: FacilitiesState | null;
   legendOffsetPx?: number;
 }
 
@@ -244,6 +246,7 @@ interface HubMarker {
   kind: "depot" | "hospital" | "shelter";
   coordinates: [number, number];
   detail: string;
+  accent?: string;
 }
 
 interface HoverInfo {
@@ -486,6 +489,7 @@ export default function CommandMap({
   selectedAlertId = null,
   onSelectAlert,
   activeDispatch = null,
+  facilities = null,
   legendOffsetPx = 12,
 }: CommandMapProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -525,26 +529,48 @@ export default function CommandMap({
 
   // Memoize static depots & shelters markers
   const hubMarkers = useMemo<HubMarker[]>(() => {
-    const depotItems: HubMarker[] = DEPOTS.map((d: Depot) => ({
-      id: d.id,
-      name: d.name,
-      shortLabel: shortHubLabel(d.name, "depot"),
-      kind: "depot",
-      coordinates: d.coordinates,
-      detail: `${d.roadVehicles} trucks · ${d.boats} boats`,
-    }));
+    const depotItems: HubMarker[] = DEPOTS.map((d: Depot) => {
+      const f = facilities?.depots.find((x) => x.id === d.id);
+      return {
+        id: d.id,
+        name: d.name,
+        shortLabel: shortHubLabel(d.name, "depot"),
+        kind: "depot" as const,
+        coordinates: d.coordinates,
+        detail: f
+          ? `${f.shortName} · ${f.boatsAvailable}/${f.boatsTotal} boats · ${f.trucksAvailable}/${f.trucksTotal} trucks`
+          : `${d.roadVehicles} trucks · ${d.boats} boats`,
+      };
+    });
 
-    const shelterItems: HubMarker[] = SHELTERS.map((s: Shelter) => ({
-      id: s.id,
-      name: s.name,
-      shortLabel: shortHubLabel(s.name, s.type === "hospital" ? "hospital" : "shelter"),
-      kind: s.type === "hospital" ? "hospital" : "shelter",
-      coordinates: s.coordinates,
-      detail: `Cap ${s.capacity} · Elev ${s.elevationM.toFixed(1)}m`,
-    }));
+    const shelterItems: HubMarker[] = SHELTERS.map((s: Shelter) => {
+      const f = facilities?.shelters.find((x) => x.id === s.id);
+      const available = f ? Math.max(0, f.capacity - f.occupied - f.reserved) : null;
+      const accent =
+        available === null
+          ? undefined
+          : available === 0
+            ? "#EF5350"
+            : f && available / f.capacity <= 0.2
+              ? "#F59E0B"
+              : "#38BDF8";
+      return {
+        id: s.id,
+        name: s.name,
+        shortLabel: shortHubLabel(s.name, s.type === "hospital" ? "hospital" : "shelter"),
+        kind: s.type === "hospital" ? ("hospital" as const) : ("shelter" as const),
+        coordinates: s.coordinates,
+        detail: f
+          ? available === 0
+            ? `${f.shortName} · FULL`
+            : `${f.shortName} · ${f.occupied + f.reserved}/${f.capacity} beds`
+          : `Cap ${s.capacity} · Elev ${s.elevationM.toFixed(1)}m`,
+        accent,
+      };
+    });
 
     return [...shelterItems, ...depotItems];
-  }, []);
+  }, [facilities]);
 
   // Memoize unique labels (avoid overlapping depot + shelter at Sylhet Station)
   const labelMarkers = useMemo<HubMarker[]>(() => {
@@ -807,10 +833,10 @@ export default function CommandMap({
       getPosition: (d) => d.coordinates,
       getRadius: 21,
       getFillColor: (d) =>
-        hexToRgba(d.kind === "depot" ? BEACON_COLORS.depot : BEACON_COLORS.shelter, 34),
+        hexToRgba(d.accent ?? (d.kind === "depot" ? BEACON_COLORS.depot : BEACON_COLORS.shelter), 34),
       stroked: true,
       getLineColor: (d) =>
-        hexToRgba(d.kind === "depot" ? BEACON_COLORS.depot : BEACON_COLORS.shelter, 110),
+        hexToRgba(d.accent ?? (d.kind === "depot" ? BEACON_COLORS.depot : BEACON_COLORS.shelter), 140),
       getLineWidth: 1.2,
       lineWidthUnits: "pixels",
       pickable: false,
@@ -825,7 +851,7 @@ export default function CommandMap({
       getPosition: (d) => d.coordinates,
       getIcon: (d) => ({
         url: beaconIcon(
-          d.kind === "depot" ? BEACON_COLORS.depot : BEACON_COLORS.shelter,
+          d.accent ?? (d.kind === "depot" ? BEACON_COLORS.depot : BEACON_COLORS.shelter),
           "shield"
         ),
         width: 96,
@@ -841,7 +867,7 @@ export default function CommandMap({
             y: info.y,
             title: obj.name,
             subtitle: obj.detail,
-            accent: obj.kind === "depot" ? BEACON_COLORS.depot : BEACON_COLORS.shelter,
+            accent: obj.accent ?? (obj.kind === "depot" ? BEACON_COLORS.depot : BEACON_COLORS.shelter),
           });
         } else {
           setHoverInfo(null);

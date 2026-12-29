@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import dynamic from "next/dynamic";
 import {
   AlertTriangle,
+  Building2,
   ChevronLeft,
   ChevronRight,
   Contrast,
@@ -17,9 +18,11 @@ import RiverChart from "@/components/RiverChart";
 import DispatchPanel, { DispatchDetailCard } from "@/components/DispatchPanel";
 import QrModal from "@/components/QrModal";
 import AerialScanner from "@/components/AerialScanner";
+import FacilitiesPopover, { type FacilityPatch } from "@/components/FacilitiesPopover";
 import type { CameraPreset } from "@/components/CommandMap";
 import type { PreferredDispatchMode } from "@/lib/routing";
 import type {
+  FacilitiesState,
   RescueDispatch,
   RiverForecastResponse,
   SosAlert,
@@ -112,6 +115,36 @@ export default function DashboardPage() {
     });
   }, []);
   const [scannerOpen, setScannerOpen] = useState(false);
+  const [facilities, setFacilities] = useState<FacilitiesState | null>(null);
+  const [facilitiesOpen, setFacilitiesOpen] = useState(false);
+
+  const fetchFacilities = useCallback(async () => {
+    try {
+      const res = await fetch("/api/facilities", { cache: "no-store" });
+      if (!res.ok) return;
+      const json = (await res.json()) as FacilitiesState;
+      if (Array.isArray(json.shelters) && Array.isArray(json.depots)) {
+        setFacilities(json);
+      }
+    } catch { /* transient */ }
+  }, []);
+
+  const patchFacility = useCallback(
+    async (patch: FacilityPatch) => {
+      try {
+        const res = await fetch("/api/facilities", {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(patch),
+        });
+        if (res.ok) {
+          const json = (await res.json()) as FacilitiesState;
+          setFacilities(json);
+        }
+      } catch { /* transient */ }
+    },
+    []
+  );
 
   const [resetting, setResetting] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
@@ -155,16 +188,19 @@ export default function DashboardPage() {
   useEffect(() => {
     const controller = new AbortController();
     void fetchAlerts(controller.signal);
+    void fetchFacilities();
 
     const interval = setInterval(() => {
       if (document.visibilityState === "visible") {
         void fetchAlerts();
+        void fetchFacilities();
       }
     }, 2000);
 
     const handleVisibility = () => {
       if (document.visibilityState === "visible") {
         void fetchAlerts();
+        void fetchFacilities();
       }
     };
     document.addEventListener("visibilitychange", handleVisibility);
@@ -174,7 +210,7 @@ export default function DashboardPage() {
       clearInterval(interval);
       document.removeEventListener("visibilitychange", handleVisibility);
     };
-  }, [fetchAlerts]);
+  }, [fetchAlerts, fetchFacilities]);
 
   // Fetch Surma River discharge forecast once on mount
   useEffect(() => {
@@ -251,8 +287,9 @@ export default function DashboardPage() {
       setRailOpen(true);
       showNotice("Aerial detection pinned to map");
       void fetchAlerts();
+      void fetchFacilities();
     },
-    [fetchAlerts, showNotice]
+    [fetchAlerts, fetchFacilities, showNotice]
   );
 
   const handleJumpToAlertId = useCallback(
@@ -552,13 +589,17 @@ export default function DashboardPage() {
           selectedAlertId={selectedAlertId}
           onSelectAlert={handleSelectAlert}
           activeDispatch={activeDispatch}
+          facilities={facilities}
           legendOffsetPx={railOpen ? 304 : 12}
         />
 
         {/* Quiet floating status HUD — live counts relocated from the navbar */}
         <div
-          className="pointer-events-none absolute top-3 z-20 flex items-center gap-3.5 rounded-full bg-[var(--bg-surface)]/92 px-4 py-2 text-[12px] text-[var(--text-secondary)] shadow-[inset_0_0_0_1px_var(--hairline)] backdrop-blur-sm transition-all duration-200"
+          className="absolute top-3 z-20 flex items-start gap-2 transition-all duration-200"
           style={{ left: railOpen ? 324 : 16 }}
+        >
+        <div
+          className="pointer-events-none flex items-center gap-3.5 rounded-full bg-[var(--bg-surface)]/92 px-4 py-2 text-[12px] text-[var(--text-secondary)] shadow-[inset_0_0_0_1px_var(--hairline)] backdrop-blur-sm"
           aria-label="Live status"
         >
           <span className="flex items-center gap-1.5">
@@ -592,6 +633,27 @@ export default function DashboardPage() {
             <span className="font-semibold text-[var(--text-primary)]">{counts.rescued}</span>
             Rescued
           </span>
+        </div>
+        <div className="relative">
+          <button
+            type="button"
+            onClick={() => setFacilitiesOpen((v) => !v)}
+            aria-expanded={facilitiesOpen}
+            className="inline-flex items-center gap-1.5 rounded-full bg-[var(--bg-surface)]/92 px-3.5 py-2 text-[12px] text-[var(--text-secondary)] shadow-[inset_0_0_0_1px_var(--hairline)] backdrop-blur-sm transition-colors hover:text-[var(--text-primary)]"
+          >
+            <Building2 className="h-3.5 w-3.5" strokeWidth={1.75} />
+            Fleet &amp; Shelters
+          </button>
+          {facilitiesOpen && (
+            <div className="absolute left-0 top-[calc(100%+8px)] z-30">
+              <FacilitiesPopover
+                facilities={facilities}
+                onPatch={(patch) => void patchFacility(patch)}
+                onClose={() => setFacilitiesOpen(false)}
+              />
+            </div>
+          )}
+        </div>
         </div>
 
         {/* Collapsible slim left rail (w-[292px]) */}
@@ -640,6 +702,7 @@ export default function DashboardPage() {
             key={selectedAlert._id}
             alert={selectedAlert}
             activeDispatch={activeDispatch}
+            facilities={facilities}
             preferredMode={preferredMode}
             onChangeMode={setPreferredMode}
             onDispatch={handleDispatch}

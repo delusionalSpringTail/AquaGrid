@@ -68,6 +68,7 @@ interface CreateSosBody {
   location?: { type?: unknown; coordinates?: unknown };
   areaLabel?: unknown;
   source?: unknown;
+  clientRequestId?: unknown;
 }
 
 export async function POST(req: Request) {
@@ -139,7 +140,33 @@ export async function POST(req: Request) {
       ? body.areaLabel.trim().slice(0, 100)
       : "Surma River Corridor";
   const source: AlertSource =
-    body.source === "aerial" || body.source === "seed" ? body.source : "citizen";
+    body.source === "aerial" || body.source === "seed" || body.source === "sms" || body.source === "mesh"
+      ? body.source
+      : "citizen";
+  const clientRequestId =
+    typeof body.clientRequestId === "string" && body.clientRequestId.trim()
+      ? body.clientRequestId.trim().slice(0, 120)
+      : undefined;
+
+  // Idempotency: a retried offline-queue flush returns the original alert.
+  if (clientRequestId) {
+    const existingDb = await getDatabase();
+    let existing: SosAlert | null = null;
+    if (existingDb.mode === "mongodb" && existingDb.db) {
+      existing = await existingDb.db
+        .collection<SosAlert>("sos_alerts")
+        .findOne({ clientRequestId });
+    } else {
+      existing =
+        existingDb.mem.sos_alerts.find((a) => a.clientRequestId === clientRequestId) ?? null;
+    }
+    if (existing) {
+      return NextResponse.json(
+        { alert: existing, storageMode: existingDb.mode, deduplicated: true },
+        { status: 200 }
+      );
+    }
+  }
 
   const triage = await triageSosMessage(rawMessage, headcount);
 
@@ -160,6 +187,7 @@ export async function POST(req: Request) {
     summary: triage.summary,
     aiSource: triage.aiSource,
     source,
+    ...(clientRequestId ? { clientRequestId } : {}),
     status: "OPEN",
     createdAt: new Date().toISOString(),
   };

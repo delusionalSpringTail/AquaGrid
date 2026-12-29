@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { Hind_Siliguri, JetBrains_Mono, Outfit } from "next/font/google";
 import "./globals.css";
+import ServiceWorkerRegistrar from "@/components/ServiceWorkerRegistrar";
 
 const outfit = Outfit({
   variable: "--font-outfit",
@@ -25,6 +26,8 @@ const hindSiliguri = Hind_Siliguri({
 
 export const metadata: Metadata = {
   title: "AquaGrid — Flood Disaster Command Center",
+  manifest: "/manifest.webmanifest",
+  icons: { icon: "/icon.svg" },
   description:
     "Real-time flood response and SOS dispatch console for the Sylhet–Chhatak–Sunamganj Surma River corridor.",
 };
@@ -47,6 +50,7 @@ export default function RootLayout({
     >
       <body className="min-h-screen bg-[var(--bg-canvas)] text-[var(--text-primary)] font-sans antialiased selection:bg-[#38BDF8]/25">
         <script dangerouslySetInnerHTML={{ __html: themeInitScript }} />
+        <ServiceWorkerRegistrar />
         {children}
       </body>
     </html>

@@ -1,11 +1,12 @@
 import { MongoClient, type Db } from "mongodb";
-import type { RescueDispatch, SosAlert, StorageMode } from "./types";
+import type { FacilitiesState, RescueDispatch, SosAlert, StorageMode } from "./types";
 
 const DB_NAME = process.env.MONGODB_DB || "aquagrid";
 
 interface MemoryStoreState {
   sos_alerts: SosAlert[];
   rescue_dispatches: RescueDispatch[];
+  facilities: FacilitiesState | null;
   seeded: boolean;
 }
 
@@ -22,6 +23,7 @@ export function getMemoryStore(): MemoryStoreState {
     globalThis.__aquagridMem = {
       sos_alerts: [],
       rescue_dispatches: [],
+      facilities: null,
       seeded: false,
     };
   }

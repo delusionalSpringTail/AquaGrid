@@ -1,7 +1,8 @@
 import { NextResponse } from "next/server";
 import { ObjectId, type Filter } from "mongodb";
+import { loadFacilities, releaseReservation, saveFacilities } from "@/lib/facilities";
 import { getDatabase } from "@/lib/mongodb";
-import type { AlertStatus, SosAlert } from "@/lib/types";
+import type { AlertStatus, RescueDispatch, SosAlert } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
 
@@ -14,6 +15,90 @@ function buildIdFilter(id: string): Filter<SosAlertDoc> {
     return { $or: [{ _id: id }, { _id: new ObjectId(id) }] };
   }
   return { _id: id };
+}
+
+async function latestDispatch(
+  dbResult: Awaited<ReturnType<typeof getDatabase>>,
+  alertId: string
+): Promise<RescueDispatch | null> {
+  const { mode, db, mem } = dbResult;
+  if (mode === "mongodb" && db) {
+    return db
+      .collection<RescueDispatch>("rescue_dispatches")
+      .find({ alertId })
+      .sort({ createdAt: -1 })
+      .limit(1)
+      .next();
+  }
+  return (
+    [...mem.rescue_dispatches]
+      .filter((d) => d.alertId === alertId)
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0] ?? null
+  );
+}
+
+async function persistDispatch(
+  dbResult: Awaited<ReturnType<typeof getDatabase>>,
+  dispatch: RescueDispatch
+): Promise<void> {
+  const { mode, db, mem } = dbResult;
+  dispatch.updatedAt = new Date().toISOString();
+  if (mode === "mongodb" && db) {
+    await db
+      .collection<RescueDispatch>("rescue_dispatches")
+      .replaceOne({ _id: dispatch._id }, dispatch);
+  } else {
+    const idx = mem.rescue_dispatches.findIndex((d) => d._id === dispatch._id);
+    if (idx !== -1) mem.rescue_dispatches[idx] = dispatch;
+  }
+}
+
+export async function GET(
+  _req: Request,
+  context: { params: Promise<{ id: string }> }
+) {
+  const { id } = await context.params;
+  if (!id || !id.trim()) {
+    return NextResponse.json({ error: "Alert ID is required" }, { status: 400 });
+  }
+  const dbResult = await getDatabase();
+  const { mode, db, mem } = dbResult;
+  let alert: SosAlert | null = null;
+  if (mode === "mongodb" && db) {
+    const doc = await db.collection<SosAlertDoc>("sos_alerts").findOne(buildIdFilter(id));
+    if (doc) alert = { ...doc, _id: String(doc._id) };
+  } else {
+    alert = mem.sos_alerts.find((a) => a._id === id) ?? null;
+  }
+  if (!alert) {
+    return NextResponse.json(
+      { error: "Alert not found" },
+      { status: 404, headers: { "Cache-Control": "no-store" } }
+    );
+  }
+  const dispatch = await latestDispatch(dbResult, id);
+  const activeDispatch = dispatch
+    ? {
+        id: dispatch._id,
+        mode: dispatch.vehicleMode,
+        status: alert.status,
+        depotName: dispatch.depotName,
+        shelterName: dispatch.shelterName,
+        distanceKm: dispatch.distanceKm,
+        etaMinutes: dispatch.etaMinutes,
+        rerouted: dispatch.rerouted,
+        routeReason: dispatch.routeReason,
+        shelterRerouted: dispatch.shelterRerouted ?? false,
+        skippedShelterName: dispatch.skippedShelterName,
+        allSheltersFull: dispatch.allSheltersFull ?? false,
+        fleetExhausted: dispatch.fleetExhausted ?? false,
+        updatedAt: dispatch.updatedAt ?? dispatch.createdAt,
+      }
+    : null;
+  return NextResponse.json(
+    { alert, activeDispatch, serverTime: new Date().toISOString(), storageMode: mode },
+    { headers: { "Cache-Control": "no-store" } }
+  );
 }
 
 export async function PATCH(
@@ -40,7 +125,30 @@ export async function PATCH(
   }
   const nextStatus = body.status as AlertStatus;
 
-  const { mode, db, mem } = await getDatabase();
+  const dbResult = await getDatabase();
+  const { mode, db, mem } = dbResult;
+
+  if (nextStatus === "RESCUED") {
+    const dispatch = await latestDispatch(dbResult, id);
+    if (dispatch && !dispatch.shelterArrived) {
+      const facilities = await loadFacilities(dbResult);
+      const alertForCount =
+        mode === "mongodb" && db
+          ? await db.collection<SosAlertDoc>("sos_alerts").findOne(buildIdFilter(id))
+          : mem.sos_alerts.find((a) => a._id === id);
+      const headcount = alertForCount?.headcount ?? dispatch.reservedHeadcount ?? 0;
+      releaseReservation(facilities, dispatch);
+      const shelter = facilities.shelters.find((sh) => sh.id === dispatch.shelterId);
+      if (shelter) {
+        shelter.occupied = Math.min(shelter.capacity, shelter.occupied + headcount);
+      }
+      dispatch.vehicleReserved = false;
+      dispatch.reservedHeadcount = 0;
+      dispatch.shelterArrived = true;
+      await saveFacilities(dbResult, facilities);
+      await persistDispatch(dbResult, dispatch);
+    }
+  }
 
   if (mode === "mongodb" && db) {
     const col = db.collection<SosAlertDoc>("sos_alerts");
@@ -74,7 +182,18 @@ export async function DELETE(
     return NextResponse.json({ error: "Alert ID is required" }, { status: 400 });
   }
 
-  const { mode, db, mem } = await getDatabase();
+  const dbResult = await getDatabase();
+  const { mode, db, mem } = dbResult;
+
+  const dispatch = await latestDispatch(dbResult, id);
+  if (dispatch && !dispatch.shelterArrived) {
+    const facilities = await loadFacilities(dbResult);
+    releaseReservation(facilities, dispatch);
+    dispatch.vehicleReserved = false;
+    dispatch.reservedHeadcount = 0;
+    await saveFacilities(dbResult, facilities);
+    await persistDispatch(dbResult, dispatch);
+  }
 
   if (mode === "mongodb" && db) {
     const col = db.collection<SosAlertDoc>("sos_alerts");

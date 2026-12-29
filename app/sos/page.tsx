@@ -16,8 +16,12 @@ import {
   CloudOff,
   Contrast,
   Crosshair,
+  Copy,
   Loader2,
   MapPin,
+  MessageSquare,
+  Ship,
+  Truck,
   Mic,
   MicOff,
   Minus,
@@ -30,6 +34,34 @@ import {
 import type { AiSource, PriorityLevel, SosAlert } from "@/lib/types";
 
 const OFFLINE_QUEUE_KEY = "aquagrid_offline_sos";
+const ACTIVE_SOS_KEY = "aquagrid_active_sos_id";
+// Set the real local SIM gateway number via NEXT_PUBLIC_SOS_SMS_NUMBER.
+const SOS_SMS_NUMBER = process.env.NEXT_PUBLIC_SOS_SMS_NUMBER || "+8801700000000";
+
+interface ActiveDispatchInfo {
+  id: string;
+  mode: "ROAD" | "BOAT";
+  status: string;
+  depotName: string;
+  shelterName: string;
+  distanceKm: number;
+  etaMinutes: number;
+  rerouted: boolean;
+  routeReason?: string;
+  shelterRerouted: boolean;
+  skippedShelterName?: string;
+  allSheltersFull: boolean;
+  fleetExhausted: boolean;
+  updatedAt: string;
+}
+
+function newClientRequestId(): string {
+  try {
+    return crypto.randomUUID();
+  } catch {
+    return `req-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+  }
+}
 const THEME_KEY = "aquagrid_theme";
 
 const EMERGENCY_CHIPS = [
@@ -52,6 +84,7 @@ interface QueuedSosPayload {
   lat: number;
   areaLabel: string;
   source: "citizen";
+  clientRequestId: string;
 }
 
 interface GpsFix {
@@ -213,6 +246,13 @@ export default function CitizenSosPage() {
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [receipt, setReceipt] = useState<SosAlert | null>(null);
+  const [activeDispatch, setActiveDispatch] = useState<ActiveDispatchInfo | null>(null);
+  const [trackingUpdatedAt, setTrackingUpdatedAt] = useState<number | null>(null);
+  const [trackingReconnecting, setTrackingReconnecting] = useState(false);
+  const [trackingClosed, setTrackingClosed] = useState(false);
+  const [confirmAnother, setConfirmAnother] = useState(false);
+  const [smsCopied, setSmsCopied] = useState(false);
+  const [, setNowTick] = useState(0);
 
   const flushingRef = useRef<boolean>(false);
 
@@ -237,6 +277,7 @@ export default function CitizenSosPage() {
             lat: payload.lat,
             areaLabel: payload.areaLabel,
             source: "citizen",
+            clientRequestId: payload.clientRequestId,
           }),
         });
 
@@ -273,6 +314,7 @@ export default function CitizenSosPage() {
 
     const remaining: QueuedSosPayload[] = [];
     let syncedCount = 0;
+    let lastSynced: SosAlert | null = null;
 
     for (const item of current) {
       const result = await postSosPayload({
@@ -284,10 +326,12 @@ export default function CitizenSosPage() {
         lat: item.lat,
         areaLabel: item.areaLabel,
         source: "citizen",
+        clientRequestId: item.clientRequestId ?? item.id,
       });
 
       if (result.kind === "ok") {
         syncedCount += 1;
+        lastSynced = result.alert;
       } else if (result.kind === "network_error") {
         remaining.push(item);
       } else {
@@ -301,12 +345,13 @@ export default function CitizenSosPage() {
     setIsFlushing(false);
     flushingRef.current = false;
 
-    if (syncedCount > 0) {
-      setSyncNotice(
-        syncedCount === 1
-          ? "1 queued SOS synced to Command Center."
-          : `${syncedCount} queued SOS alerts synced to Command Center.`
-      );
+    if (syncedCount > 0 && lastSynced) {
+      setSyncNotice("Back online — queued SOS sent!");
+      try {
+        window.localStorage.setItem(ACTIVE_SOS_KEY, lastSynced._id);
+      } catch { /* ignore */ }
+      setTrackingClosed(false);
+      setReceipt(lastSynced);
     }
   }, [postSosPayload]);
 
@@ -318,6 +363,24 @@ export default function CitizenSosPage() {
     setIsOnline(navigator.onLine);
     setQueue(readOfflineQueue());
     setSpeechSupported(getSpeechConstructor() !== null);
+    if (navigator.onLine) void flushOfflineQueue();
+    try {
+      const activeId = window.localStorage.getItem(ACTIVE_SOS_KEY);
+      if (activeId) {
+        void fetch(`/api/sos/${encodeURIComponent(activeId)}`, { cache: "no-store" })
+          .then(async (res) => {
+            if (!res.ok) return;
+            const data = (await res.json()) as {
+              alert: SosAlert;
+              activeDispatch: ActiveDispatchInfo | null;
+            };
+            setReceipt(data.alert);
+            setActiveDispatch(data.activeDispatch);
+            setTrackingUpdatedAt(Date.now());
+          })
+          .catch(() => { /* keep form; tracking retries when submitted */ });
+      }
+    } catch { /* ignore */ }
 
     const handleOnline = () => {
       setIsOnline(true);
@@ -350,6 +413,44 @@ export default function CitizenSosPage() {
     const timer = window.setTimeout(() => setSyncNotice(null), 6000);
     return () => window.clearTimeout(timer);
   }, [syncNotice]);
+
+  // Live two-way tracking: poll HQ state every 3s while waiting/dispatched.
+  useEffect(() => {
+    if (!receipt || receipt.status === "RESCUED" || trackingClosed) return;
+    let cancelled = false;
+    const poll = async () => {
+      if (document.hidden || !navigator.onLine) return;
+      try {
+        const res = await fetch(`/api/sos/${encodeURIComponent(receipt._id)}`, {
+          cache: "no-store",
+        });
+        if (cancelled) return;
+        if (res.status === 404) {
+          setTrackingClosed(true);
+          return;
+        }
+        if (!res.ok) throw new Error("poll failed");
+        const data = (await res.json()) as {
+          alert: SosAlert;
+          activeDispatch: ActiveDispatchInfo | null;
+        };
+        if (cancelled) return;
+        setReceipt(data.alert);
+        setActiveDispatch(data.activeDispatch);
+        setTrackingUpdatedAt(Date.now());
+        setTrackingReconnecting(false);
+      } catch {
+        if (!cancelled) setTrackingReconnecting(true);
+      }
+    };
+    const interval = window.setInterval(() => void poll(), 3000);
+    const tick = window.setInterval(() => setNowTick((n) => n + 1), 1000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(interval);
+      window.clearInterval(tick);
+    };
+  }, [receipt?._id, receipt?.status, trackingClosed]);
 
   const handleToggleTheme = () => {
     const next: Theme = theme === "dark" ? "light" : "dark";
@@ -632,6 +733,7 @@ export default function CitizenSosPage() {
     }
 
     const payload: Omit<QueuedSosPayload, "id" | "queuedAt"> = {
+      clientRequestId: newClientRequestId(),
       name: name.trim() || undefined,
       phone: phone.trim() || undefined,
       message: trimmedMsg,
@@ -652,6 +754,12 @@ export default function CitizenSosPage() {
     setIsSubmitting(false);
 
     if (result.kind === "ok") {
+      try {
+        window.localStorage.setItem(ACTIVE_SOS_KEY, result.alert._id);
+      } catch { /* ignore */ }
+      setTrackingClosed(false);
+      setActiveDispatch(null);
+      setTrackingUpdatedAt(Date.now());
       setReceipt(result.alert);
       return;
     }
@@ -665,7 +773,13 @@ export default function CitizenSosPage() {
   };
 
   const handleResetReceipt = () => {
+    try {
+      window.localStorage.removeItem(ACTIVE_SOS_KEY);
+    } catch { /* ignore */ }
     setReceipt(null);
+    setActiveDispatch(null);
+    setTrackingClosed(false);
+    setConfirmAnother(false);
     setMessage("");
     setHeadcount(1);
     setSubmitError(null);
@@ -678,6 +792,51 @@ export default function CitizenSosPage() {
   const ringFraction = receipt
     ? Math.min(1, Math.max(0, receipt.urgencyScore / 100))
     : 0;
+
+  const smsCoords = gpsFix
+    ? `${gpsFix.lat.toFixed(5)},${gpsFix.lng.toFixed(5)}`
+    : receipt
+      ? `${receipt.location.coordinates[1].toFixed(5)},${receipt.location.coordinates[0].toFixed(5)}`
+      : "NO-GPS";
+  const smsMessage = (message.trim() || receipt?.message || "Need rescue").replace(/\s+/g, " ");
+  const smsText = `SOS ${smsCoords} ${receipt?.headcount ?? headcount}P ${smsMessage}`.slice(0, 150);
+  const smsHref = `sms:${SOS_SMS_NUMBER}?body=${encodeURIComponent(smsText)}`;
+  const handleCopySms = async () => {
+    try {
+      await navigator.clipboard.writeText(smsText);
+      setSmsCopied(true);
+      window.setTimeout(() => setSmsCopied(false), 2000);
+    } catch { /* clipboard unavailable */ }
+  };
+  const smsBlock = (
+    <div className="space-y-2">
+      <div className="flex gap-2">
+        <a
+          href={smsHref}
+          className="inline-flex min-h-[48px] flex-1 items-center justify-center gap-2 rounded-xl bg-[var(--bg-elevated)] px-4 text-[13.5px] font-medium text-[var(--text-primary)] transition-opacity hover:opacity-90"
+        >
+          <MessageSquare className="h-4 w-4" strokeWidth={1.75} />
+          <span>Send via SMS</span>
+        </a>
+        <button
+          type="button"
+          onClick={() => void handleCopySms()}
+          className="inline-flex min-h-[48px] items-center justify-center gap-1.5 rounded-xl bg-[var(--bg-elevated)] px-3.5 text-[13px] text-[var(--text-secondary)] transition-opacity hover:opacity-90"
+        >
+          {smsCopied ? <Check className="h-4 w-4" strokeWidth={1.75} /> : <Copy className="h-4 w-4" strokeWidth={1.75} />}
+          <span>{smsCopied ? "Copied" : "Copy SMS"}</span>
+        </button>
+      </div>
+      <details className="rounded-xl bg-[var(--bg-elevated)]/60 px-3.5 py-2.5">
+        <summary className="cursor-pointer text-[12px] text-[var(--text-secondary)]">
+          SMS preview{smsCoords === "NO-GPS" ? " — capture GPS first for coordinates" : ""}
+        </summary>
+        <p className="mt-1.5 break-all font-mono text-[11.5px] tabular-nums text-[var(--text-secondary)]">
+          {smsText}
+        </p>
+      </details>
+    </div>
+  );
 
   return (
     <div className="min-h-screen bg-[var(--bg-canvas)] text-[var(--text-primary)]">
@@ -734,7 +893,7 @@ export default function CitizenSosPage() {
                 />
                 <div>
                   <p className="text-[13px] font-medium tabular-nums text-[#F59E0B]">
-                    Queued offline ({queue.length})
+                    Saved offline ({queue.length} queued) — will auto-send when signal returns
                   </p>
                   <p className="mt-0.5 text-[12px] text-[var(--text-secondary)]">
                     Stored on this device. Will auto-send when online.
@@ -754,6 +913,7 @@ export default function CitizenSosPage() {
                 <span>{isFlushing ? "Syncing" : "Retry now"}</span>
               </button>
             </div>
+            <div className="mt-3">{smsBlock}</div>
           </div>
         )}
 
@@ -764,7 +924,19 @@ export default function CitizenSosPage() {
           </div>
         )}
 
-        {receipt && receiptPriority ? (
+        {trackingClosed ? (
+          <section className="rounded-2xl bg-[var(--bg-surface)] p-5 text-center">
+            <p className="text-[15px] font-medium">This SOS request was closed or removed by command</p>
+            <button
+              type="button"
+              onClick={handleResetReceipt}
+              className="mt-4 inline-flex min-h-[48px] w-full items-center justify-center gap-2 rounded-xl bg-[var(--accent-solid)] px-4 text-[14px] font-medium text-[var(--accent-solid-ink)]"
+            >
+              <Send className="h-4 w-4" strokeWidth={1.75} />
+              <span>Send another SOS</span>
+            </button>
+          </section>
+        ) : receipt && receiptPriority ? (
           <section className="rounded-2xl bg-[var(--bg-surface)] p-5">
             <div className="flex items-start justify-between gap-4">
               <div>
@@ -821,6 +993,88 @@ export default function CitizenSosPage() {
               </div>
             </div>
 
+
+            {/* Live tracking hero */}
+            <div className="mt-5 space-y-3">
+              <p className="inline-flex items-center gap-1.5 rounded-full bg-[var(--bg-elevated)] px-3 py-1.5 text-[12px] tabular-nums text-[var(--text-secondary)]">
+                <span
+                  className={`h-1.5 w-1.5 rounded-full ${receipt.status === "RESCUED" ? "bg-[#3DD68C]" : trackingReconnecting ? "bg-[#F59E0B]" : "animate-pulse bg-[#38BDF8]"}`}
+                />
+                {receipt.status === "RESCUED"
+                  ? "• Completed"
+                  : trackingReconnecting
+                    ? "• Reconnecting"
+                    : "• Live tracking"}
+                {trackingUpdatedAt
+                  ? ` · Updated ${Math.max(0, Math.round((Date.now() - trackingUpdatedAt) / 1000))}s ago`
+                  : ""}
+              </p>
+
+              {receipt.status === "RESCUED" ? (
+                <div className="rounded-2xl bg-[#3DD68C]/12 p-4">
+                  <p className="flex items-center gap-2 text-[16px] font-medium text-[#3DD68C]">
+                    <CheckCircle2 className="h-5 w-5" strokeWidth={1.75} />
+                    Marked Rescued
+                  </p>
+                  <p className="mt-1 text-[13px] text-[var(--text-secondary)]">
+                    Rescue completed{activeDispatch ? ` · Destination: ${activeDispatch.shelterName}` : ""}
+                  </p>
+                </div>
+              ) : activeDispatch ? (
+                <div className={`rounded-2xl p-4 ${activeDispatch.mode === "BOAT" ? "bg-[#38BDF8]/12" : "bg-[#F59E0B]/12"}`}>
+                  <p className={`flex items-center gap-2 text-[16px] font-medium ${activeDispatch.mode === "BOAT" ? "text-[#38BDF8]" : "text-[#F59E0B]"}`}>
+                    {activeDispatch.mode === "BOAT" ? (
+                      <Ship className="h-5 w-5" strokeWidth={1.75} />
+                    ) : (
+                      <Truck className="h-5 w-5" strokeWidth={1.75} />
+                    )}
+                    <span className="tabular-nums">
+                      {activeDispatch.mode === "BOAT" ? "Boat" : "Road Unit"} Dispatched · ETA {activeDispatch.etaMinutes} min
+                    </span>
+                  </p>
+                  <p className="mt-1.5 text-[13px] tabular-nums text-[var(--text-secondary)]">
+                    {activeDispatch.depotName} → You → {activeDispatch.shelterName} · {activeDispatch.distanceKm} km
+                  </p>
+                  {(activeDispatch.shelterRerouted || activeDispatch.routeReason) && (
+                    <p className="mt-1 text-[12.5px] text-[var(--text-secondary)]">
+                      {activeDispatch.shelterRerouted
+                        ? "Routed to open shelter with available beds"
+                        : activeDispatch.routeReason}
+                    </p>
+                  )}
+                </div>
+              ) : (
+                <div className="rounded-2xl bg-[#F59E0B]/10 p-4">
+                  <p className="flex items-center gap-2 text-[15px] font-medium">
+                    <span className="h-2 w-2 rounded-full" style={{ backgroundColor: receiptPriority.color }} />
+                    Alert received
+                  </p>
+                  <p className="mt-1 text-[13px] text-[var(--text-secondary)]">
+                    Triage complete — awaiting nearest rescue unit
+                  </p>
+                  <div className="mt-3">{smsBlock}</div>
+                </div>
+              )}
+
+              <div className="flex items-center gap-2 px-1" aria-label="Rescue progress">
+                {["Received", "Dispatched", "Rescued"].map((step, i) => {
+                  const done =
+                    i === 0 ||
+                    (i === 1 && (activeDispatch !== null || receipt.status !== "OPEN")) ||
+                    (i === 2 && receipt.status === "RESCUED");
+                  return (
+                    <div key={step} className="flex flex-1 items-center gap-2 last:flex-none">
+                      <span className="flex items-center gap-1.5">
+                        <span className={`h-2 w-2 rounded-full ${done ? "bg-[#3DD68C]" : "bg-[var(--bg-elevated)]"}`} />
+                        <span className={`text-[11.5px] ${done ? "text-[var(--text-primary)]" : "text-[var(--text-muted)]"}`}>{step}</span>
+                      </span>
+                      {i < 2 && <span className={`h-px flex-1 ${done ? "bg-[#3DD68C]/50" : "bg-[var(--hairline)]"}`} />}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+
             <div className="mt-5 space-y-1.5">
               <p className="text-[12px] text-[var(--text-secondary)]">
                 Summary
@@ -828,6 +1082,7 @@ export default function CitizenSosPage() {
               <p className="font-bangla text-[15px] leading-relaxed">
                 {receipt.summary}
               </p>
+              <p className="font-bangla text-[13.5px] leading-relaxed text-[var(--text-secondary)]">{receipt.message}</p>
               <p className="inline-flex items-center gap-1 text-[11.5px] text-[var(--text-muted)]">
                 <Sparkles className="h-3.5 w-3.5" strokeWidth={1.75} />
                 Triage source: {aiSourceLabel(receipt.aiSource)}
@@ -866,14 +1121,24 @@ export default function CitizenSosPage() {
             </div>
 
             <div className="mt-5 flex flex-col gap-2.5">
-              <button
-                type="button"
-                onClick={handleResetReceipt}
-                className="inline-flex min-h-[48px] w-full items-center justify-center gap-2 rounded-xl bg-[var(--accent-solid)] px-4 text-[14px] font-medium text-[var(--accent-solid-ink)] transition-opacity hover:opacity-90"
-              >
-                <Send className="h-4 w-4" strokeWidth={1.75} />
-                <span>Send another SOS</span>
-              </button>
+              {confirmAnother && receipt.status !== "RESCUED" ? (
+                <div className="rounded-xl bg-[#F59E0B]/10 p-3.5 text-center">
+                  <p className="text-[13px] text-[#F59E0B]">Your current SOS is still active. Stop tracking it?</p>
+                  <div className="mt-2.5 flex gap-2">
+                    <button type="button" onClick={handleResetReceipt} className="min-h-[44px] flex-1 rounded-xl bg-[#F59E0B]/15 text-[13px] font-medium text-[#F59E0B]">Yes, send another</button>
+                    <button type="button" onClick={() => setConfirmAnother(false)} className="min-h-[44px] flex-1 rounded-xl bg-[var(--bg-elevated)] text-[13px]">Keep tracking</button>
+                  </div>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => (receipt.status === "RESCUED" ? handleResetReceipt() : setConfirmAnother(true))}
+                  className="inline-flex min-h-[48px] w-full items-center justify-center gap-2 rounded-xl bg-[var(--accent-solid)] px-4 text-[14px] font-medium text-[var(--accent-solid-ink)] transition-opacity hover:opacity-90"
+                >
+                  <Send className="h-4 w-4" strokeWidth={1.75} />
+                  <span>Send another SOS</span>
+                </button>
+              )}
               <Link
                 href="/"
                 className="inline-flex min-h-[48px] w-full items-center justify-center gap-2 rounded-xl bg-[var(--bg-elevated)] px-4 text-[13.5px] font-medium text-[var(--text-primary)] transition-opacity hover:opacity-90"
@@ -1234,6 +1499,7 @@ export default function CitizenSosPage() {
                   </>
                 )}
               </button>
+              {smsBlock}
             </div>
           </form>
         )}
