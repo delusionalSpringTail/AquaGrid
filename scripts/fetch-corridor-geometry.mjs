@@ -207,8 +207,22 @@ for (const edge of edges) {
     roadCount += 1;
     console.log(`${edge.id} road ${edgeGeometry[edge.id].length} pts ${routeKm.toFixed(2)}km`);
   } catch (err) {
-    console.warn(`${edge.id} OSRM failed (${err.message}); keeping straight fallback`);
-    edgeGeometry[edge.id] = [fromCoord, toCoord];
+    console.warn(`${edge.id} OSRM failed (${err.message}); using sampled Surma centerline curve`);
+    // Sample the real centerline every ~4 km between node projections:
+    // a curved floodplain channel without the full meander loop length.
+    const a = turf.nearestPointOnLine(riverLine, turf.point(fromCoord), { units: "kilometers" });
+    const b = turf.nearestPointOnLine(riverLine, turf.point(toCoord), { units: "kilometers" });
+    const step = a.properties.location <= b.properties.location ? 6 : -6;
+    const pts = [fromCoord];
+    for (
+      let d = a.properties.location;
+      step > 0 ? d <= b.properties.location : d >= b.properties.location;
+      d += step
+    ) {
+      pts.push(turf.along(riverLine, d, { units: "kilometers" }).geometry.coordinates);
+    }
+    pts.push(toCoord);
+    edgeGeometry[edge.id] = clean(pts);
   }
   await sleep(400);
 }

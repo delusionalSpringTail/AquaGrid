@@ -731,9 +731,9 @@ export default function DashboardPage() {
 
         {/* Compact floating bottom Flood Water Level Slider bar */}
         <div
-          className={`pointer-events-none absolute bottom-3 z-20 flex flex-col items-center gap-1.5 transition-all duration-200 ${
-            railOpen ? "left-[308px] right-4" : "left-4 right-4"
-          }`}
+          className={`pointer-events-none absolute bottom-3 z-10 flex flex-col items-center gap-1.5 transition-all duration-200 ${
+            railOpen ? "left-[308px]" : "left-4"
+          } ${selectedAlert && !scannerOpen ? "right-[340px]" : "right-4"}`}
         >
           {waterChangedForDispatch && activeDispatch && (
             <button
