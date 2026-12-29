@@ -1,6 +1,6 @@
 import crypto from "node:crypto";
-import { distance, length, lineString } from "@turf/turf";
-import { CORRIDOR_GRAPH, DEPOTS, SHELTERS } from "./corridor-data";
+import { booleanPointInPolygon, distance, length, lineString, point, polygon } from "@turf/turf";
+import { CORRIDOR_GRAPH, DEPOTS, FLOOD_STAGES, SHELTERS } from "./corridor-data";
 import { availableBeds } from "./facilities";
 import type {
   CorridorEdge,
@@ -47,10 +47,14 @@ interface PathResult {
   cost: number;
 }
 
-const ROAD_SPEED_KMH = 38;
+const ROAD_SPEED_KMH = 25;
 const BOAT_SPEED_KMH = 18;
 // Strongly prefer Surma River "water" and "both" edges over flooded road-only edges
-const FLOODED_ROAD_BOAT_PENALTY = 6.0;
+// Boats navigate flooded road corridors/floodplain almost as directly as
+// the winding river channel; slight penalty keeps water edges preferred.
+const FLOODED_ROAD_BOAT_PENALTY = 1.15;
+const ROAD_OVERHEAD_MIN = 1;
+const BOAT_OVERHEAD_MIN = 2;
 
 // Precompute static graph lookup maps once per module load
 const NODE_MAP = new Map<string, CorridorNode>(
@@ -77,7 +81,43 @@ for (const edge of CORRIDOR_GRAPH.edges) {
 }
 
 export function isEdgeFlooded(edge: CorridorEdge, floodLevelM: number): boolean {
-  return edge.mode === "road" && floodLevelM >= edge.floodThresholdM;
+  return (
+    edge.mode !== "water" &&
+    edge.floodThresholdM < 99 &&
+    floodLevelM >= edge.floodThresholdM
+  );
+}
+
+const FLOOD_POLYGONS = FLOOD_STAGES.map((stage) => ({
+  thresholdM: stage.thresholdM,
+  polygon: polygon(stage.coordinates),
+}));
+
+export function pointInActiveFlood(
+  coord: [number, number],
+  floodLevelM: number
+): boolean {
+  return FLOOD_POLYGONS.some(
+    (f) => floodLevelM >= f.thresholdM && booleanPointInPolygon(point(coord), f.polygon)
+  );
+}
+
+/** Sample every vertex + segment midpoint against active flood polygons. */
+export function routeCrossesFlood(
+  coords: [number, number][],
+  floodLevelM: number
+): boolean {
+  for (let i = 0; i < coords.length; i += 1) {
+    if (pointInActiveFlood(coords[i], floodLevelM)) return true;
+    if (i > 0) {
+      const mid: [number, number] = [
+        (coords[i - 1][0] + coords[i][0]) / 2,
+        (coords[i - 1][1] + coords[i][1]) / 2,
+      ];
+      if (pointInActiveFlood(mid, floodLevelM)) return true;
+    }
+  }
+  return false;
 }
 
 function coordsEqual(a: [number, number], b: [number, number]): boolean {
@@ -275,10 +315,11 @@ function findBestDepotAndShelter(
   mode: VehicleMode,
   floodLevelM: number,
   facilities?: FacilitiesState,
-  headcount = 1
+  headcount = 1,
+  ignoreFlood = false
 ): Selection | null {
   const depotCandidates = DEPOTS.map((depot) => {
-    const path = findPathAStar(depot.nodeId, alertNodeId, mode, floodLevelM, false);
+    const path = findPathAStar(depot.nodeId, alertNodeId, mode, floodLevelM, ignoreFlood);
     const facility = facilities?.depots.find((d) => d.id === depot.id);
     const available = facility
       ? mode === "BOAT"
@@ -288,39 +329,53 @@ function findBestDepotAndShelter(
     return path ? { depot, path, available } : null;
   }).filter((c): c is NonNullable<typeof c> => c !== null);
   if (depotCandidates.length === 0) return null;
-  depotCandidates.sort((a, b) => a.path.cost - b.path.cost);
-
-  const withVehicle = depotCandidates.filter((c) => c.available > 0);
-  const fleetExhausted = withVehicle.length === 0;
-  const chosenDepot = withVehicle[0] ?? depotCandidates[0];
-  const fleetNote =
-    !fleetExhausted && depotCandidates[0].available === 0
-      ? `Nearest depot has 0 ${mode === "BOAT" ? "boats" : "trucks"} available → Dispatched from ${chosenDepot.depot.name}`
-      : undefined;
 
   const shelterCandidates = SHELTERS.map((shelter) => {
-    const path = findPathAStar(alertNodeId, shelter.nodeId, mode, floodLevelM, false);
+    const path = findPathAStar(alertNodeId, shelter.nodeId, mode, floodLevelM, ignoreFlood);
     const facility = facilities?.shelters.find((sh) => sh.id === shelter.id);
     const beds = facility ? availableBeds(facility) : headcount;
     return path ? { shelter, path, beds, facility } : null;
   }).filter((c): c is NonNullable<typeof c> => c !== null);
   if (shelterCandidates.length === 0) return null;
-  shelterCandidates.sort((a, b) => a.path.cost - b.path.cost);
 
-  const closest = shelterCandidates[0];
+  // Joint (depot, shelter) solver: fastest arrival at victim first.
+  const speed = mode === "ROAD" ? ROAD_SPEED_KMH : BOAT_SPEED_KMH;
+  const weighted = (d: (typeof depotCandidates)[number], sh: (typeof shelterCandidates)[number]) =>
+    ((d.path.distanceKm / speed) * 60) * 1.4 + (sh.path.distanceKm / speed) * 60;
+
+  const depotPool = depotCandidates.filter((c) => c.available > 0);
+  const fleetExhausted = depotPool.length === 0;
+  const depotsToUse = fleetExhausted ? depotCandidates : depotPool;
+
   const fitsAll = shelterCandidates.filter((c) => c.beds >= headcount);
   const fitsSome = shelterCandidates.filter((c) => c.beds > 0);
-  const chosenShelter = fitsAll[0] ?? fitsSome[0] ?? closest;
+  const sheltersToUse = fitsAll.length > 0 ? fitsAll : fitsSome.length > 0 ? fitsSome : shelterCandidates;
   const allSheltersFull = fitsSome.length === 0;
-  const shelterRerouted = chosenShelter.shelter.id !== closest.shelter.id;
+
+  let best: { d: (typeof depotCandidates)[number]; sh: (typeof shelterCandidates)[number]; cost: number } | null = null;
+  for (const d of depotsToUse) {
+    for (const sh of sheltersToUse) {
+      const cost = weighted(d, sh);
+      if (!best || cost < best.cost) best = { d, sh, cost };
+    }
+  }
+  if (!best) return null;
+
+  const closestShelter = [...shelterCandidates].sort((a, b) => a.path.cost - b.path.cost)[0];
+  const shelterRerouted = best.sh.shelter.id !== closestShelter.shelter.id;
+  const nearestDepot = [...depotCandidates].sort((a, b) => a.path.cost - b.path.cost)[0];
+  const fleetNote =
+    !fleetExhausted && nearestDepot.available === 0 && best.d.depot.id !== nearestDepot.depot.id
+      ? `Nearest depot has 0 ${mode === "BOAT" ? "boats" : "trucks"} available → Dispatched from ${best.d.depot.name}`
+      : undefined;
 
   return {
-    depot: chosenDepot.depot,
-    inbound: chosenDepot.path,
-    shelter: chosenShelter.shelter,
-    outbound: chosenShelter.path,
+    depot: best.d.depot,
+    inbound: best.d.path,
+    shelter: best.sh.shelter,
+    outbound: best.sh.path,
     shelterRerouted,
-    skippedShelterName: shelterRerouted ? closest.shelter.name : undefined,
+    skippedShelterName: shelterRerouted ? closestShelter.shelter.name : undefined,
     allSheltersFull,
     fleetExhausted,
     fleetNote,
@@ -364,47 +419,86 @@ export function computeRescueDispatch({
   let vehicleMode: VehicleMode = preferredMode === "BOAT" ? "BOAT" : "ROAD";
   let effectiveAlertNodeId = snappedAlertNode.id;
   let autoSwitchedToBoat = false;
+  let unsafeRoadWarning = false;
 
-  let selection =
-    vehicleMode === "ROAD"
-      ? findBestDepotAndShelter(effectiveAlertNodeId, "ROAD", safeFloodM, facilities, alert.headcount)
-      : null;
-
-  if (selection?.fleetExhausted && preferredMode === "AUTO") {
-    const boatSelection = findBestDepotAndShelter(
-      effectiveAlertNodeId,
-      "BOAT",
-      safeFloodM,
-      facilities,
-      alert.headcount
-    );
-    if (boatSelection && !boatSelection.fleetExhausted) {
-      vehicleMode = "BOAT";
-      autoSwitchedToBoat = true;
-      selection = boatSelection;
+  const roadSelection =
+    preferredMode === "BOAT"
+      ? null
+      : findBestDepotAndShelter(effectiveAlertNodeId, "ROAD", safeFloodM, facilities, alert.headcount);
+  let boatSelection =
+    preferredMode === "ROAD"
+      ? null
+      : findBestDepotAndShelter(effectiveAlertNodeId, "BOAT", safeFloodM, facilities, alert.headcount);
+  if (!boatSelection && preferredMode !== "ROAD") {
+    const boatNodes = getReachableNodes(DEPOTS.map((d) => d.nodeId), "BOAT", safeFloodM);
+    if (boatNodes.length > 0) {
+      const nearestBoatNode = snapToNearestNode(alertCoord, boatNodes);
+      const retry = findBestDepotAndShelter(nearestBoatNode.id, "BOAT", safeFloodM, facilities, alert.headcount);
+      if (retry) {
+        effectiveAlertNodeId = nearestBoatNode.id;
+        boatSelection = retry;
+      }
     }
   }
 
-  if (!selection) {
-    if (preferredMode !== "BOAT") {
-      autoSwitchedToBoat = true;
-    }
-    vehicleMode = "BOAT";
-    selection = findBestDepotAndShelter(effectiveAlertNodeId, "BOAT", safeFloodM, facilities, alert.headcount);
+  const selectionRoutes = (sel: Selection) => ({
+    inbound: spliceRoute(sel.depot.coordinates, sel.inbound.nodeIds, alertCoord, sel.inbound.edges),
+    outbound: spliceRoute(alertCoord, sel.outbound.nodeIds, sel.shelter.coordinates, sel.outbound.edges),
+  });
+  const roadFlooded = roadSelection
+    ? (() => {
+        const r = selectionRoutes(roadSelection);
+        return (
+          pointInActiveFlood(alertCoord, safeFloodM) ||
+          pointInActiveFlood(roadSelection.depot.coordinates, safeFloodM) ||
+          pointInActiveFlood(roadSelection.shelter.coordinates, safeFloodM) ||
+          routeCrossesFlood(r.inbound, safeFloodM) ||
+          routeCrossesFlood(r.outbound, safeFloodM)
+        );
+      })()
+    : false;
 
-    // Edge case: forced BOAT mode for a high-ground alert at low flood level
-    // Snap to the nearest water-accessible corridor node and splice exact alert coord.
-    if (!selection) {
-      const boatNodes = getReachableNodes(
-        DEPOTS.map((d) => d.nodeId),
-        "BOAT",
-        safeFloodM
-      );
-      if (boatNodes.length > 0) {
-        const nearestBoatNode = snapToNearestNode(alertCoord, boatNodes);
-        effectiveAlertNodeId = nearestBoatNode.id;
-        selection = findBestDepotAndShelter(effectiveAlertNodeId, "BOAT", safeFloodM, facilities, alert.headcount);
-      }
+  let selection: Selection | null = null;
+  if (preferredMode === "ROAD") {
+    selection =
+      roadSelection ??
+      findBestDepotAndShelter(effectiveAlertNodeId, "ROAD", safeFloodM, facilities, alert.headcount, true);
+    unsafeRoadWarning = roadFlooded || !roadSelection;
+    vehicleMode = "ROAD";
+  } else if (preferredMode === "BOAT") {
+    selection = boatSelection;
+    vehicleMode = "BOAT";
+  } else {
+    // AUTO life-safety rule: boat whenever road is unsafe/inefficient.
+    const roadKm = roadSelection
+      ? roadSelection.inbound.distanceKm + roadSelection.outbound.distanceKm
+      : Infinity;
+    const boatArrivalEta = boatSelection
+      ? (boatSelection.inbound.distanceKm / BOAT_SPEED_KMH) * 60 + BOAT_OVERHEAD_MIN
+      : Infinity;
+    const roadArrivalEta = roadSelection
+      ? (roadSelection.inbound.distanceKm / ROAD_SPEED_KMH) * 60 + ROAD_OVERHEAD_MIN
+      : Infinity;
+    const straightMissionKm =
+      (roadSelection
+        ? distance(roadSelection.depot.coordinates, alertCoord, { units: "kilometers" }) +
+          distance(alertCoord, roadSelection.shelter.coordinates, { units: "kilometers" })
+        : 0) || Infinity;
+    const mustBoat =
+      !roadSelection ||
+      roadSelection.fleetExhausted ||
+      roadFlooded ||
+      pointInActiveFlood(alertCoord, safeFloodM) ||
+      roadKm > 2.0 * straightMissionKm ||
+      roadArrivalEta > boatArrivalEta + 4;
+    if (mustBoat && boatSelection) {
+      selection = boatSelection;
+      vehicleMode = "BOAT";
+      autoSwitchedToBoat = true;
+    } else {
+      selection = roadSelection ?? boatSelection;
+      vehicleMode = selection === boatSelection && boatSelection ? "BOAT" : "ROAD";
+      autoSwitchedToBoat = vehicleMode === "BOAT";
     }
   }
 
@@ -529,6 +623,9 @@ export function computeRescueDispatch({
   if (selection.fleetExhausted) {
     routeReason = `No ${vehicleMode === "BOAT" ? "boats" : "trucks"} available at any depot — fleet exhausted`;
   }
+  if (unsafeRoadWarning) {
+    routeReason = "Warning: road path crosses active flood zone — Boat recommended";
+  }
 
   // Splice exact depot, alert, and shelter coordinates onto polylines
   const inboundRoute = spliceRoute(depot.coordinates, inbound.nodeIds, alertCoord, inbound.edges);
@@ -539,7 +636,13 @@ export function computeRescueDispatch({
   const totalKm = inboundKm + outboundKm;
 
   const speedKmh = vehicleMode === "ROAD" ? ROAD_SPEED_KMH : BOAT_SPEED_KMH;
-  const etaMinutes = Math.max(1, Math.round((inboundKm / speedKmh) * 60));
+  const overheadMin = vehicleMode === "ROAD" ? ROAD_OVERHEAD_MIN : BOAT_OVERHEAD_MIN;
+  const arrivalEtaMinutes = Math.max(1, Math.round((inboundKm / speedKmh) * 60) + overheadMin);
+  const totalEtaMinutes = Math.max(
+    arrivalEtaMinutes,
+    Math.round((totalKm / speedKmh) * 60) + overheadMin
+  );
+  const etaMinutes = arrivalEtaMinutes;
 
   return {
     _id: `disp-${crypto.randomUUID()}`,
@@ -553,8 +656,13 @@ export function computeRescueDispatch({
     rerouted,
     floodedSegmentsAvoided,
     routeReason,
-    distanceKm: Number(totalKm.toFixed(2)),
+    distanceKm: Number(totalKm.toFixed(1)),
     etaMinutes,
+    arrivalEtaMinutes,
+    totalEtaMinutes,
+    leg1DistanceKm: Number(inboundKm.toFixed(1)),
+    leg2DistanceKm: Number(outboundKm.toFixed(1)),
+    unsafeRoadWarning,
     inboundRoute,
     outboundRoute,
     createdAt: new Date().toISOString(),

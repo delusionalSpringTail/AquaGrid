@@ -992,7 +992,7 @@ export default function CommandMap({
         kind: "outbound",
       });
     }
-    if (cleanInbound.length >= 2 && !isBoatMode) {
+    if (cleanInbound.length >= 2) {
       solidDispatchRoutes.push({
         path: liftPath(cleanInbound, routeElevationM),
         kind: "inbound",
@@ -1017,10 +1017,9 @@ export default function CommandMap({
       ...boatChannelRoutes,
     ];
 
-    // ROAD: solid amber (#F59E0B) | BOAT: bright sky-blue (#38BDF8) dashed over wider water-channel halo
-    const inboundGlowColor: [number, number, number, number] = isBoatMode
-      ? [56, 189, 248, 70]
-      : [245, 158, 11, 60];
+    // High-contrast dark casing under every active route so it never
+    // washes out against cyan flood polygons or satellite imagery.
+    const inboundGlowColor: [number, number, number, number] = [11, 18, 23, 220];
 
     const dispatchRouteGlowLayer = new PathLayer<{
       path: RouteCoord[];
@@ -1030,15 +1029,15 @@ export default function CommandMap({
       data: glowRoutes,
       visible: glowRoutes.length > 0,
       widthUnits: "pixels",
-      widthMinPixels: isBoatMode ? 9 : 7,
+      widthMinPixels: 9.5,
       billboard: true,
       miterLimit: 2,
       capRounded: true,
       jointRounded: true,
       parameters: { depthCompare: "always" },
       getPath: (d) => d.path,
-      getWidth: (d) => (d.kind === "inbound" && isBoatMode ? 9 : 7),
-      getColor: (d) => (d.kind === "inbound" ? inboundGlowColor : [61, 214, 140, 60]),
+      getWidth: () => 9.5,
+      getColor: () => inboundGlowColor,
       updateTriggers: {
         getColor: [activeDispatch?.vehicleMode],
         getWidth: [activeDispatch?.vehicleMode],
@@ -1054,7 +1053,7 @@ export default function CommandMap({
       data: solidDispatchRoutes,
       visible: solidDispatchRoutes.length > 0,
       widthUnits: "pixels",
-      widthMinPixels: 3.2,
+      widthMinPixels: 4.5,
       billboard: true,
       miterLimit: 2,
       capRounded: true,
@@ -1062,7 +1061,13 @@ export default function CommandMap({
       parameters: { depthCompare: "always" },
       getPath: (d) => d.path,
       getColor: (d) =>
-        d.kind === "inbound" ? [245, 158, 11, 255] : [61, 214, 140, 250],
+        isBoatMode
+          ? d.kind === "inbound"
+            ? [240, 249, 255, 255]
+            : [125, 211, 252, 255]
+          : d.kind === "inbound"
+            ? [245, 158, 11, 255]
+            : [252, 211, 77, 255],
       updateTriggers: {
         getColor: [activeDispatch?.vehicleMode],
       },
@@ -1082,7 +1087,7 @@ export default function CommandMap({
       capRounded: true,
       parameters: { depthCompare: "always" },
       getPath: (d) => d.path,
-      getColor: [56, 189, 248, 255],
+      getColor: [61, 214, 140, 255],
       pickable: false,
     });
 

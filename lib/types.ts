@@ -61,6 +61,11 @@ export interface RescueDispatch {
   allSheltersFull?: boolean;
   fleetExhausted?: boolean;
   geometrySource?: "osm-baked" | "osrm-live" | "local-fallback";
+  arrivalEtaMinutes?: number;
+  totalEtaMinutes?: number;
+  leg1DistanceKm?: number;
+  leg2DistanceKm?: number;
+  unsafeRoadWarning?: boolean;
   updatedAt?: string;
 }
 
