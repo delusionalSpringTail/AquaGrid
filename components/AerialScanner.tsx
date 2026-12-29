@@ -15,7 +15,8 @@ import {
   RotateCcw,
   ScanEye,
   ScanSearch,
-  Sparkles,
+  Cpu,
+  SlidersHorizontal,
   Upload,
   Users,
   Video,
@@ -37,19 +38,34 @@ interface AerialScannerProps {
 }
 
 /*
-  Single fixed aerial pin near Kamrul Hasan (Lamagazi Crossing,
-  [91.7695, 24.9578] in lib/corridor-data.ts seed data), offset
-  southeast along the Surma corridor so beacons never merge:
-  0.0288 degrees / ~3.0 km from Kamrul, >= 0.0727 degrees from every
-  other seeded alert, depot, and shelter.
+  Two fixed aerial pins, one per analysis mode, so video and photo
+  detections never stack on the same beacon:
+  - Photo: near Kamrul Hasan (Lamagazi Crossing, [91.7695, 24.9578]
+    in lib/corridor-data.ts), offset southeast so beacons never merge.
+  - Video: exact midpoint of Nasrin Begum [91.4092, 25.0415] and
+    Farhana Akter [91.6594, 25.0318] from lib/corridor-data.ts seed
+    data = [91.5343, 25.03665]; minimum clearance 0.1226 degrees
+    (Chhatak Depot) from every seeded alert, depot, shelter, and the
+    photo pin, so no nudge was needed.
 */
-const AERIAL_PIN = {
-  label: "Near Lamagazi Crossing",
-  subLabel: "Adjacent to Kamrul Hasan · Surma corridor",
-  areaLabel: "Lamagazi Flood Zone (Aerial)",
-  analyzeAreaLabel: "Near Lamagazi Crossing, Sylhet–Chhatak Hwy",
-  coordinates: [91.7935, 24.9418] as [number, number],
-};
+const AERIAL_PINS = {
+  photo: {
+    label: "Near Lamagazi Crossing",
+    subLabel: "Adjacent to Kamrul Hasan · Surma corridor",
+    areaLabel: "Lamagazi Flood Zone (Aerial)",
+    analyzeAreaLabel: "Near Lamagazi Crossing, Sylhet–Chhatak Hwy",
+    coordinates: [91.7935, 24.9418] as [number, number],
+  },
+  video: {
+    label: "Mid-Corridor Surma Zone",
+    subLabel: "Between Nasrin Begum & Farhana Akter · Video feed",
+    areaLabel: "Surma Mid-Corridor (Aerial Video)",
+    analyzeAreaLabel: "Between Sunamganj & Chhatak, Surma Corridor",
+    coordinates: [91.5343, 25.03665] as [number, number],
+  },
+} as const;
+
+type AnalyzedMode = keyof typeof AERIAL_PINS;
 
 const MAX_RESIZE_WIDTH = 640;
 const JPEG_QUALITY = 0.78;
@@ -293,6 +309,7 @@ export default function AerialScanner({
 
   const [capturedUrl, setCapturedUrl] = useState<string | null>(null);
   const [analysis, setAnalysis] = useState<FrameAnalysisResult | null>(null);
+  const [analyzedMode, setAnalyzedMode] = useState<AnalyzedMode | null>(null);
   const [analyzing, setAnalyzing] = useState(false);
   const [analyzeError, setAnalyzeError] = useState<string | null>(null);
 
@@ -341,7 +358,8 @@ export default function AerialScanner({
   }, [open, inputMode, videoFailed, capturedUrl]);
 
   const runAnalysis = useCallback(
-    async (dataUrl: string) => {
+    async (dataUrl: string, mode: AnalyzedMode) => {
+      setAnalyzedMode(mode);
       setCapturedUrl(dataUrl);
       setAnalysis(null);
       setAnalyzeError(null);
@@ -354,7 +372,7 @@ export default function AerialScanner({
           body: JSON.stringify({
             imageBase64: dataUrl,
             mimeType: "image/jpeg",
-            areaLabel: AERIAL_PIN.analyzeAreaLabel,
+            areaLabel: AERIAL_PINS[mode].analyzeAreaLabel,
           }),
         });
         const json = (await res.json()) as FrameAnalysisResult & {
@@ -390,7 +408,7 @@ export default function AerialScanner({
           img.naturalWidth,
           img.naturalHeight
         );
-        void runAnalysis(dataUrl);
+        void runAnalysis(dataUrl, "photo");
         return;
       }
 
@@ -405,7 +423,7 @@ export default function AerialScanner({
           canvas.width,
           canvas.height
         );
-        void runAnalysis(dataUrl);
+        void runAnalysis(dataUrl, "video");
         return;
       }
 
@@ -421,7 +439,7 @@ export default function AerialScanner({
         video.videoWidth,
         video.videoHeight
       );
-      void runAnalysis(dataUrl);
+      void runAnalysis(dataUrl, "video");
     } catch {
       setAnalyzeError("Could not capture frame from active media source");
     }
@@ -481,19 +499,22 @@ export default function AerialScanner({
     }
   }, [inputMode, videoFailed]);
 
+  const activePin =
+    AERIAL_PINS[analyzedMode ?? (inputMode === "upload" ? "photo" : "video")];
+
   const handlePinToMap = useCallback(async () => {
     if (!analysis || pinning) return;
     setPinning(true);
     setPinError(null);
 
     try {
-      const [pinLng, pinLat] = AERIAL_PIN.coordinates;
+      const [pinLng, pinLat] = activePin.coordinates;
       const headcount = Math.max(
         1,
         Math.min(100, Math.round(analysis.estimatedPeople || 1))
       );
 
-      const message = `Aerial AI scan (${AERIAL_PIN.label}): ${analysis.summary}`;
+      const message = `Aerial AI scan (${activePin.label}): ${analysis.summary}`;
 
       const res = await fetch("/api/sos", {
         method: "POST",
@@ -504,7 +525,7 @@ export default function AerialScanner({
           headcount,
           lng: pinLng,
           lat: pinLat,
-          areaLabel: AERIAL_PIN.analyzeAreaLabel,
+          areaLabel: activePin.areaLabel,
           source: "aerial",
         }),
       });
@@ -527,7 +548,7 @@ export default function AerialScanner({
     } finally {
       setPinning(false);
     }
-  }, [analysis, pinning, onPinned, onClose]);
+  }, [analysis, pinning, onPinned, onClose, activePin]);
 
   if (!open) return null;
 
@@ -818,7 +839,11 @@ export default function AerialScanner({
                       : "Gemini unreachable — calibrated fallback shown. Check server logs for [analyze-frame]."
                   }
                 >
-                  <Sparkles className="h-3.5 w-3.5" strokeWidth={1.75} />
+                  {analysis.aiSource === "gemini" ? (
+                    <Cpu className="h-3.5 w-3.5" strokeWidth={1.75} />
+                  ) : (
+                    <SlidersHorizontal className="h-3.5 w-3.5" strokeWidth={1.75} />
+                  )}
                   {analysis.aiSource === "gemini" ? "Gemini" : "Fallback"}
                 </span>
               </div>
@@ -903,16 +928,16 @@ export default function AerialScanner({
                 />
                 <div className="min-w-0">
                   <p className="text-[13px] font-medium leading-tight">
-                    {AERIAL_PIN.label}
+                    {activePin.label}
                   </p>
                   <p className="mt-0.5 text-[11.5px] leading-tight text-[var(--text-muted)]">
-                    {AERIAL_PIN.subLabel}
+                    {activePin.subLabel}
                   </p>
                 </div>
               </div>
               <p className="mt-2 font-mono text-[11px] tabular-nums text-[var(--text-secondary)]">
-                {AERIAL_PIN.coordinates[1].toFixed(5)}° N,{" "}
-                {AERIAL_PIN.coordinates[0].toFixed(5)}° E
+                {activePin.coordinates[1].toFixed(5)}° N,{" "}
+                {activePin.coordinates[0].toFixed(5)}° E
               </p>
             </div>
 

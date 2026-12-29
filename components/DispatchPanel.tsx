@@ -16,7 +16,6 @@ import {
   Route,
   Shield,
   Ship,
-  Sparkles,
   Trash2,
   Truck,
   Users,
@@ -476,7 +475,7 @@ export function DispatchDetailCard({
             )}
             <span className="inline-flex items-center gap-1">
               {isGemini ? (
-                <Sparkles className="h-3 w-3" strokeWidth={1.75} />
+                <Cpu className="h-3 w-3" strokeWidth={1.75} />
               ) : (
                 <Cpu className="h-3 w-3" strokeWidth={1.75} />
               )}

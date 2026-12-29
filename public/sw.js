@@ -1,6 +1,6 @@
 /* AquaGrid offline shell — deliberately conservative.
    Never intercepts non-GET, /api/**, tiles, or external origins. */
-const CACHE = "aquagrid-shell-v1";
+const CACHE = "aquagrid-shell-v2";
 
 self.addEventListener("install", (event) => {
   event.waitUntil(

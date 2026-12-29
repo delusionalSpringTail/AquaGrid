@@ -7,10 +7,8 @@ import {
   useState,
   type FormEvent,
 } from "react";
-import Link from "next/link";
 import {
   AlertTriangle,
-  ArrowLeft,
   Check,
   CheckCircle2,
   CloudOff,
@@ -28,7 +26,8 @@ import {
   Plus,
   RefreshCw,
   Send,
-  Sparkles,
+  Cpu,
+  SlidersHorizontal,
   Waves,
 } from "lucide-react";
 import type { AiSource, PriorityLevel, SosAlert } from "@/lib/types";
@@ -92,6 +91,54 @@ interface GpsFix {
   lat: number;
   accuracy: number | null;
   capturedAt: Date;
+  source: "live" | "cached-gps";
+}
+
+interface CachedGps {
+  lat: number;
+  lng: number;
+  accuracy: number | null;
+  capturedAt: number;
+}
+
+const LAST_GPS_KEY = "aquagrid_last_gps";
+
+function readLastGps(): CachedGps | null {
+  try {
+    const raw = window.localStorage.getItem(LAST_GPS_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<CachedGps>;
+    const lat = Number(parsed.lat);
+    const lng = Number(parsed.lng);
+    const capturedAt = Number(parsed.capturedAt);
+    if (
+      !Number.isFinite(lat) || lat < -90 || lat > 90 ||
+      !Number.isFinite(lng) || lng < -180 || lng > 180 ||
+      !Number.isFinite(capturedAt) || capturedAt <= 0
+    ) return null;
+    return {
+      lat,
+      lng,
+      accuracy: typeof parsed.accuracy === "number" ? parsed.accuracy : null,
+      capturedAt,
+    };
+  } catch {
+    return null;
+  }
+}
+
+function formatGpsAge(capturedAt: number): string {
+  const mins = Math.floor((Date.now() - capturedAt) / 60000);
+  if (mins < 1) return "just now";
+  if (mins < 60) return `${mins} min ago`;
+  const hrs = Math.floor(mins / 60);
+  if (hrs < 24) return `${hrs} hr ago`;
+  return new Date(capturedAt).toLocaleString([], {
+    month: "short",
+    day: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+  });
 }
 
 type SpeechLocale = "bn-BD" | "en-US";
@@ -229,6 +276,8 @@ export default function CitizenSosPage() {
   const [gpsFix, setGpsFix] = useState<GpsFix | null>(null);
   const [gpsLoading, setGpsLoading] = useState<boolean>(false);
   const [gpsError, setGpsError] = useState<string | null>(null);
+  const [gpsHint, setGpsHint] = useState<string | null>(null);
+  const [lastGps, setLastGps] = useState<CachedGps | null>(null);
 
   // Voice-to-text state
   const [speechSupported, setSpeechSupported] = useState<boolean>(false);
@@ -362,6 +411,7 @@ export default function CitizenSosPage() {
     );
     setIsOnline(navigator.onLine);
     setQueue(readOfflineQueue());
+    setLastGps(readLastGps());
     setSpeechSupported(getSpeechConstructor() !== null);
     if (navigator.onLine) void flushOfflineQueue();
     try {
@@ -478,6 +528,7 @@ export default function CitizenSosPage() {
 
   const handleUseGps = () => {
     setGpsError(null);
+    setGpsHint(null);
 
     if (typeof window === "undefined") return;
 
@@ -495,38 +546,73 @@ export default function CitizenSosPage() {
       return;
     }
 
+    const onSuccess = (position: GeolocationPosition) => {
+      const fix: GpsFix = {
+        lng: Number(position.coords.longitude.toFixed(5)),
+        lat: Number(position.coords.latitude.toFixed(5)),
+        accuracy:
+          typeof position.coords.accuracy === "number"
+            ? position.coords.accuracy
+            : null,
+        capturedAt: new Date(position.timestamp || Date.now()),
+        source: "live",
+      };
+      setGpsFix(fix);
+      setGpsError(null);
+      setGpsHint(null);
+      setGpsLoading(false);
+      const cached: CachedGps = {
+        lat: fix.lat,
+        lng: fix.lng,
+        accuracy: fix.accuracy,
+        capturedAt: fix.capturedAt.getTime(),
+      };
+      setLastGps(cached);
+      try {
+        window.localStorage.setItem(LAST_GPS_KEY, JSON.stringify(cached));
+      } catch {
+        // Storage unavailable; live fix still applies.
+      }
+    };
+
+    const onFinalError = (err: GeolocationPositionError) => {
+      setGpsLoading(false);
+      setGpsHint(null);
+      if (err.code === err.PERMISSION_DENIED) {
+        setGpsError(
+          "Location permission was denied. Allow Location for this site in your browser settings, then tap Retry GPS."
+        );
+      } else if (err.code === err.POSITION_UNAVAILABLE) {
+        setGpsError(
+          "GPS signal was not found. Move near a window or outdoors, then tap Retry GPS."
+        );
+      } else if (err.code === err.TIMEOUT) {
+        setGpsError(
+          "GPS took too long to respond. Step near a window or outdoors, check that device location is on, then tap Retry GPS."
+        );
+      } else {
+        setGpsError("GPS failed. Tap Retry GPS to try again.");
+      }
+    };
+
     setGpsLoading(true);
+    // Stage 1: fast fresh lock. Stage 2 (timeout only): longer window
+    // allowing a recent OS-cached fix, for weak-signal/offline phones.
     navigator.geolocation.getCurrentPosition(
-      (position) => {
-        setGpsFix({
-          lng: Number(position.coords.longitude.toFixed(5)),
-          lat: Number(position.coords.latitude.toFixed(5)),
-          accuracy:
-            typeof position.coords.accuracy === "number"
-              ? position.coords.accuracy
-              : null,
-          capturedAt: new Date(position.timestamp || Date.now()),
-        });
-        setGpsError(null);
-        setGpsLoading(false);
-      },
+      onSuccess,
       (err) => {
-        setGpsLoading(false);
-        if (err.code === err.PERMISSION_DENIED) {
-          setGpsError(
-            "Location permission was denied. Allow Location for this site in your browser settings, then tap Retry GPS."
+        if (err.code === err.TIMEOUT) {
+          setGpsHint(
+            "Signal is weak — retrying GPS (go near a window or outdoors for a fresh lock)."
           );
-        } else if (err.code === err.POSITION_UNAVAILABLE) {
-          setGpsError(
-            "GPS signal was not found. Move near a window or outdoors, then tap Retry GPS."
-          );
-        } else if (err.code === err.TIMEOUT) {
-          setGpsError(
-            "GPS took too long to respond. Check that device location is on, then tap Retry GPS."
-          );
-        } else {
-          setGpsError("GPS failed. Tap Retry GPS to try again.");
+          navigator.geolocation.getCurrentPosition(onSuccess, onFinalError, {
+            enableHighAccuracy: true,
+            timeout: 30000,
+            maximumAge: 300000,
+          });
+          return;
         }
+        onFinalError(err);
       },
       {
         enableHighAccuracy: true,
@@ -534,6 +620,19 @@ export default function CitizenSosPage() {
         maximumAge: 0,
       }
     );
+  };
+
+  const handleUseLastGps = () => {
+    if (!lastGps) return;
+    setGpsFix({
+      lat: lastGps.lat,
+      lng: lastGps.lng,
+      accuracy: lastGps.accuracy,
+      capturedAt: new Date(lastGps.capturedAt),
+      source: "cached-gps",
+    });
+    setGpsError(null);
+    setGpsHint(null);
   };
 
   const stopListening = useCallback(() => {
@@ -793,11 +892,14 @@ export default function CitizenSosPage() {
     ? Math.min(1, Math.max(0, receipt.urgencyScore / 100))
     : 0;
 
+  const smsUsingCached = !gpsFix && !receipt && lastGps !== null;
   const smsCoords = gpsFix
     ? `${gpsFix.lat.toFixed(5)},${gpsFix.lng.toFixed(5)}`
     : receipt
       ? `${receipt.location.coordinates[1].toFixed(5)},${receipt.location.coordinates[0].toFixed(5)}`
-      : "NO-GPS";
+      : lastGps
+        ? `${lastGps.lat.toFixed(5)},${lastGps.lng.toFixed(5)}`
+        : "NO-GPS";
   const smsMessage = (message.trim() || receipt?.message || "Need rescue").replace(/\s+/g, " ");
   const smsText = `SOS ${smsCoords} ${receipt?.headcount ?? headcount}P ${smsMessage}`.slice(0, 150);
   const smsHref = `sms:${SOS_SMS_NUMBER}?body=${encodeURIComponent(smsText)}`;
@@ -810,6 +912,11 @@ export default function CitizenSosPage() {
   };
   const smsBlock = (
     <div className="space-y-2">
+      {smsUsingCached && lastGps && (
+        <p className="text-[12px] tabular-nums text-[#F59E0B]">
+          Using last known GPS from {formatGpsAge(lastGps.capturedAt)}
+        </p>
+      )}
       <div className="flex gap-2">
         <a
           href={smsHref}
@@ -871,13 +978,6 @@ export default function CitizenSosPage() {
             >
               <Contrast className="h-4.5 w-4.5" strokeWidth={1.75} />
             </button>
-            <Link
-              href="/"
-              aria-label="Back to command map"
-              className="flex h-10 w-10 items-center justify-center rounded-xl bg-[var(--bg-elevated)] text-[var(--text-secondary)] transition-colors hover:text-[var(--text-primary)]"
-            >
-              <ArrowLeft className="h-4.5 w-4.5" strokeWidth={1.75} />
-            </Link>
           </div>
         </div>
       </header>
@@ -1084,7 +1184,11 @@ export default function CitizenSosPage() {
               </p>
               <p className="font-bangla text-[13.5px] leading-relaxed text-[var(--text-secondary)]">{receipt.message}</p>
               <p className="inline-flex items-center gap-1 text-[11.5px] text-[var(--text-muted)]">
-                <Sparkles className="h-3.5 w-3.5" strokeWidth={1.75} />
+                {receipt.aiSource === "gemini" ? (
+                  <Cpu className="h-3.5 w-3.5" strokeWidth={1.75} />
+                ) : (
+                  <SlidersHorizontal className="h-3.5 w-3.5" strokeWidth={1.75} />
+                )}
                 Triage source: {aiSourceLabel(receipt.aiSource)}
               </p>
             </div>
@@ -1139,13 +1243,6 @@ export default function CitizenSosPage() {
                   <span>Send another SOS</span>
                 </button>
               )}
-              <Link
-                href="/"
-                className="inline-flex min-h-[48px] w-full items-center justify-center gap-2 rounded-xl bg-[var(--bg-elevated)] px-4 text-[13.5px] font-medium text-[var(--text-primary)] transition-opacity hover:opacity-90"
-              >
-                <ArrowLeft className="h-4 w-4" strokeWidth={1.75} />
-                <span>Return to command map</span>
-              </Link>
             </div>
           </section>
         ) : (
@@ -1384,10 +1481,16 @@ export default function CitizenSosPage() {
             <section className="space-y-3 rounded-2xl bg-[var(--bg-surface)] p-4">
               <div className="flex items-center justify-between gap-2">
                 <p className="text-[13px] font-medium">Location</p>
-                {gpsFix && (
-                  <span className="inline-flex items-center gap-1.5 text-[12px] text-[#3DD68C]">
+                {gpsFix && gpsFix.source === "live" && (
+                  <span className="inline-flex items-center gap-1.5 text-[12px] tabular-nums text-[#3DD68C]">
                     <span className="h-1.5 w-1.5 rounded-full bg-[#3DD68C]" />
-                    GPS locked
+                    GPS locked{gpsFix.accuracy !== null ? ` · ±${Math.round(gpsFix.accuracy)}m` : ""}
+                  </span>
+                )}
+                {gpsFix && gpsFix.source === "cached-gps" && (
+                  <span className="inline-flex items-center gap-1.5 text-[12px] tabular-nums text-[#F59E0B]">
+                    <span className="h-1.5 w-1.5 rounded-full bg-[#F59E0B]" />
+                    Last known GPS from {formatGpsAge(gpsFix.capturedAt.getTime())}
                   </span>
                 )}
               </div>
@@ -1423,7 +1526,11 @@ export default function CitizenSosPage() {
 
               {gpsFix ? (
                 <div className="rounded-xl bg-[var(--bg-elevated)]/70 px-3.5 py-3">
-                  <p className="text-[13px] font-medium">Live GPS position</p>
+                  <p className="text-[13px] font-medium tabular-nums">
+                    {gpsFix.source === "live"
+                      ? "Live GPS position"
+                      : `Last known GPS from ${formatGpsAge(gpsFix.capturedAt.getTime())}`}
+                  </p>
                   <p className="mt-0.5 font-mono text-[12.5px] tabular-nums text-[var(--text-secondary)]">
                     {formatCoord(gpsFix.lat, "N", "S")},{" "}
                     {formatCoord(gpsFix.lng, "E", "W")}
@@ -1450,6 +1557,23 @@ export default function CitizenSosPage() {
                     location.
                   </span>
                 </p>
+              )}
+
+              {gpsHint && (
+                <p className="rounded-xl bg-[#38BDF8]/10 px-3.5 py-3 text-[12.5px] leading-snug text-[#38BDF8]">
+                  {gpsHint}
+                </p>
+              )}
+
+              {!gpsFix && lastGps && (
+                <button
+                  type="button"
+                  onClick={handleUseLastGps}
+                  className="inline-flex min-h-[48px] w-full items-center justify-center gap-2 rounded-xl bg-[#F59E0B]/12 px-4 text-[13.5px] font-medium tabular-nums text-[#F59E0B] transition-opacity hover:opacity-90"
+                >
+                  <MapPin className="h-4 w-4" strokeWidth={1.75} />
+                  <span>Use last known GPS ({formatGpsAge(lastGps.capturedAt)})</span>
+                </button>
               )}
 
               {gpsError && (
