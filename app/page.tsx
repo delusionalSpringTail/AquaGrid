@@ -731,7 +731,9 @@ export default function DashboardPage() {
 
         {/* Compact floating bottom Flood Water Level Slider bar */}
         <div
-          className={`pointer-events-none absolute bottom-3 z-10 flex flex-col items-center gap-1.5 transition-all duration-200 ${
+          className={`pointer-events-none absolute bottom-3 z-10 flex flex-col gap-1.5 transition-all duration-200 ${
+            selectedAlert && !scannerOpen ? "items-end" : "items-center"
+          } ${
             railOpen ? "left-[308px]" : "left-4"
           } ${selectedAlert && !scannerOpen ? "right-[340px]" : "right-4"}`}
         >
@@ -751,7 +753,11 @@ export default function DashboardPage() {
             </button>
           )}
 
-          <div className="pointer-events-auto flex w-full max-w-[520px] items-center gap-3.5 rounded-2xl bg-[var(--bg-surface)]/92 px-4 py-3 shadow-[inset_0_0_0_1px_var(--hairline)] backdrop-blur-sm">
+          <div
+            className={`pointer-events-auto flex w-full items-center gap-3.5 rounded-2xl bg-[var(--bg-surface)]/92 px-4 py-3 shadow-[inset_0_0_0_1px_var(--hairline)] backdrop-blur-sm ${
+              selectedAlert && !scannerOpen ? "max-w-[440px]" : "max-w-[520px]"
+            }`}
+          >
             <div className="flex shrink-0 items-center gap-2">
               <Droplets className="h-[18px] w-[18px] text-[#38BDF8]" strokeWidth={1.75} />
               <span className="text-[13px] font-medium text-[var(--text-secondary)]">
