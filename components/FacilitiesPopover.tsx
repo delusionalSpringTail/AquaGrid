@@ -34,7 +34,7 @@ export default function FacilitiesPopover({
   }, [onClose]);
 
   return (
-    <div className="aquagrid-scroll max-h-[calc(100vh-140px)] w-[310px] overflow-y-auto rounded-2xl border border-[var(--hairline)] bg-[var(--bg-surface)]/95 p-3.5 shadow-2xl backdrop-blur-sm">
+    <div className="aquagrid-scroll max-h-[calc(100vh-140px)] w-[min(310px,calc(100vw-24px))] overflow-y-auto rounded-2xl border border-[var(--hairline)] bg-[var(--bg-surface)]/95 p-3.5 shadow-2xl backdrop-blur-sm">
       <div className="flex items-center justify-between">
         <p className="text-[13px] font-medium">Fleet &amp; Shelters</p>
         <button

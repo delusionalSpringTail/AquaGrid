@@ -95,6 +95,9 @@ export default function DashboardPage() {
   const [dispatching, setDispatching] = useState(false);
   const [mutatingAlertId, setMutatingAlertId] = useState<string | null>(null);
   const [railOpen, setRailOpen] = useState(true);
+  useEffect(() => {
+    if (window.innerWidth < 768) setRailOpen(false);
+  }, []);
   const [qrOpen, setQrOpen] = useState(false);
   const [theme, setTheme] = useState<"dark" | "light">("dark");
 
@@ -479,7 +482,7 @@ export default function DashboardPage() {
             onClick={() => handleSelectPreset("overview")}
             aria-label="AquaGrid — back to overview"
             title="Overview"
-            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[var(--bg-elevated)] text-[var(--text-primary)] transition-colors hover:bg-[var(--bg-surface)]"
+            className="hidden h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[var(--bg-elevated)] text-[var(--text-primary)] min-[480px]:flex transition-colors hover:bg-[var(--bg-surface)]"
           >
             {/* Geometric wave-grid mark: two river bends over a dot grid */}
             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true">
@@ -501,7 +504,7 @@ export default function DashboardPage() {
               <circle cx="18" cy="19.4" r="1.15" fill="currentColor" opacity="0.75" />
             </svg>
           </button>
-          <span className="text-sm font-medium tracking-tight text-[var(--text-primary)]">
+          <span className="hidden text-sm font-medium tracking-tight text-[var(--text-primary)] min-[480px]:block">
             AquaGrid
           </span>
         </div>
@@ -516,7 +519,7 @@ export default function DashboardPage() {
                 type="button"
                 onClick={() => handleSelectPreset(opt.id)}
                 aria-pressed={active}
-                className={`rounded-xl px-4 py-2 text-[13px] font-medium transition-colors ${
+                className={`rounded-xl px-2 py-2 text-[11px] font-medium transition-colors sm:px-4 sm:text-[13px] ${
                   active
                     ? "bg-[var(--accent-solid)] text-[var(--accent-solid-ink)]"
                     : "bg-[var(--bg-elevated)]/85 text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]"
@@ -535,7 +538,7 @@ export default function DashboardPage() {
             onClick={() => setQrOpen(true)}
             aria-label="Open citizen QR SOS link"
             title="QR SOS"
-            className="flex h-10 w-10 items-center justify-center rounded-xl bg-[var(--bg-elevated)]/85 text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]"
+            className="hidden h-10 w-10 sm:flex items-center justify-center rounded-xl bg-[var(--bg-elevated)]/85 text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]"
           >
             <QrCode className="h-[18px] w-[18px]" strokeWidth={1.75} />
           </button>
@@ -559,7 +562,7 @@ export default function DashboardPage() {
             disabled={resetting}
             aria-label="Reset demo data"
             title="Reset Demo"
-            className="flex h-10 w-10 items-center justify-center rounded-xl bg-[var(--bg-elevated)]/85 text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)] disabled:opacity-50"
+            className="hidden h-10 w-10 sm:flex items-center justify-center rounded-xl bg-[var(--bg-elevated)]/85 text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)] disabled:opacity-50"
           >
             <RotateCcw
               className={`h-[18px] w-[18px] ${resetting ? "animate-spin" : ""}`}
@@ -591,12 +594,14 @@ export default function DashboardPage() {
           activeDispatch={activeDispatch}
           facilities={facilities}
           legendOffsetPx={railOpen ? 304 : 12}
+          legendHidden={Boolean(selectedAlert && !scannerOpen)}
         />
 
         {/* Quiet floating status HUD — live counts relocated from the navbar */}
         <div
-          className="absolute top-3 z-20 flex items-start gap-2 transition-all duration-200"
-          style={{ left: railOpen ? 324 : 16 }}
+          className={`absolute top-3 left-3 z-20 flex max-w-[calc(100vw-24px)] flex-wrap items-start gap-2 transition-all duration-200 ${
+            railOpen ? "md:left-[324px]" : "md:left-4"
+          }`}
         >
         <div
           className="pointer-events-none flex items-center gap-3.5 rounded-full bg-[var(--bg-surface)]/92 px-4 py-2 text-[12px] text-[var(--text-secondary)] shadow-[inset_0_0_0_1px_var(--hairline)] backdrop-blur-sm"
@@ -733,9 +738,9 @@ export default function DashboardPage() {
         <div
           className={`pointer-events-none absolute bottom-3 z-10 flex flex-col gap-1.5 transition-all duration-200 ${
             selectedAlert && !scannerOpen ? "items-end" : "items-center"
-          } ${
-            railOpen ? "left-[308px]" : "left-4"
-          } ${selectedAlert && !scannerOpen ? "right-[340px]" : "right-4"}`}
+          } left-3 right-3 ${
+            railOpen ? "md:left-[308px]" : "md:left-4"
+          } ${selectedAlert && !scannerOpen ? "md:right-[340px]" : "md:right-4"}`}
         >
           {waterChangedForDispatch && activeDispatch && (
             <button
@@ -754,13 +759,11 @@ export default function DashboardPage() {
           )}
 
           <div
-            className={`pointer-events-auto flex w-full items-center gap-3.5 rounded-2xl bg-[var(--bg-surface)]/92 px-4 py-3 shadow-[inset_0_0_0_1px_var(--hairline)] backdrop-blur-sm ${
-              selectedAlert && !scannerOpen ? "max-w-[440px]" : "max-w-[520px]"
-            }`}
+            className="pointer-events-auto flex w-full max-w-[520px] items-center gap-3.5 rounded-2xl bg-[var(--bg-surface)]/92 px-4 py-3 shadow-[inset_0_0_0_1px_var(--hairline)] backdrop-blur-sm transition-all duration-300 ease-out"
           >
             <div className="flex shrink-0 items-center gap-2">
               <Droplets className="h-[18px] w-[18px] text-[#38BDF8]" strokeWidth={1.75} />
-              <span className="text-[13px] font-medium text-[var(--text-secondary)]">
+              <span className="hidden text-[13px] font-medium text-[var(--text-secondary)] min-[480px]:block">
                 Flood level
               </span>
             </div>
@@ -814,7 +817,7 @@ export default function DashboardPage() {
               </div>
             </div>
 
-            <span className="w-14 shrink-0 text-right text-lg font-medium tabular-nums text-[var(--text-primary)]">
+            <span className="w-11 shrink-0 text-right text-base sm:w-14 sm:text-lg font-medium tabular-nums text-[var(--text-primary)]">
               {floodLevelM.toFixed(1)}m
             </span>
 

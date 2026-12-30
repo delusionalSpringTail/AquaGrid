@@ -44,6 +44,7 @@ export interface CommandMapProps {
   activeDispatch?: RescueDispatch | null;
   facilities?: FacilitiesState | null;
   legendOffsetPx?: number;
+  legendHidden?: boolean;
 }
 
 const CAMERA_PRESETS: Record<
@@ -491,6 +492,7 @@ export default function CommandMap({
   activeDispatch = null,
   facilities = null,
   legendOffsetPx = 12,
+  legendHidden = false,
 }: CommandMapProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<maplibregl.Map | null>(null);
@@ -500,8 +502,8 @@ export default function CommandMap({
   const [animProgress, setAnimProgress] = useState(0);
   const [currentZoom, setCurrentZoom] = useState(CORRIDOR_ZOOM);
   const [mapTheme, setMapTheme] = useState<MapTheme>("dark");
-  const [satellite, setSatellite] = useState(false);
-  const satelliteRef = useRef(false);
+  const [satellite, setSatellite] = useState(true);
+  const satelliteRef = useRef(true);
   const hasMountedPresetRef = useRef(false);
 
   useEffect(() => {
@@ -1210,7 +1212,7 @@ export default function CommandMap({
       <div ref={containerRef} className="h-full w-full" />
 
       {/* Zoom / compass — docked bottom-right so the right drawer never covers it */}
-      <div className="absolute right-4 bottom-6 z-20 flex flex-col gap-1.5">
+      <div className="absolute right-3 bottom-28 z-20 flex flex-col gap-1.5 md:right-4 md:bottom-6">
         <button
           type="button"
           aria-label={satellite ? "Switch to map view" : "Switch to satellite view"}
@@ -1280,7 +1282,9 @@ export default function CommandMap({
 
       {/* Quiet corridor legend, bottom-left of the map canvas */}
       <div
-        className="pointer-events-auto absolute bottom-3 z-10 rounded-xl bg-[var(--bg-surface)]/92 px-3.5 py-2.5 shadow-[inset_0_0_0_1px_var(--hairline)] backdrop-blur-sm transition-all duration-200"
+        className={`pointer-events-auto absolute bottom-3 z-10 hidden rounded-xl bg-[var(--bg-surface)]/92 px-3.5 py-2.5 shadow-[inset_0_0_0_1px_var(--hairline)] backdrop-blur-sm transition-all duration-300 md:block ${
+          legendHidden ? "pointer-events-none translate-y-2 opacity-0" : "opacity-100"
+        }`}
         style={{ left: `${legendOffsetPx}px` }}
       >
         <div className="grid grid-cols-2 gap-x-4 gap-y-1.5 text-[11px] text-[var(--text-secondary)]">

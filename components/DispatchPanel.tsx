@@ -393,7 +393,7 @@ export function DispatchDetailCard({
   return (
     <section
       aria-label="Selected alert dispatch panel"
-      className="aquagrid-scroll pointer-events-auto absolute top-3 right-3 z-20 flex w-[316px] max-h-[calc(100vh-84px)] flex-col overflow-y-auto rounded-2xl bg-[var(--bg-surface)]/95 shadow-[0_18px_50px_rgba(0,0,0,0.35),inset_0_0_0_1px_var(--hairline)] backdrop-blur-sm"
+      className="aquagrid-scroll pointer-events-auto absolute top-3 right-3 z-20 flex w-[min(316px,calc(100vw-24px))] max-h-[calc(100vh-84px)] flex-col overflow-y-auto rounded-2xl bg-[var(--bg-surface)]/95 shadow-[0_18px_50px_rgba(0,0,0,0.35),inset_0_0_0_1px_var(--hairline)] backdrop-blur-sm"
     >
       <div className="space-y-3 p-3.5">
         {/* Header */}
