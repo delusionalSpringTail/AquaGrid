@@ -14,9 +14,31 @@ export const dynamic = "force-dynamic";
 const SYLHET_RIVER_CELL = { latitude: 24.975, longitude: 91.775 };
 const SUNAMGANJ_RIVER_CELL = { latitude: 25.075, longitude: 91.425 };
 
+// A single boundary coordinate can snap to a neighbouring tributary cell
+// depending on which Open-Meteo backend answers (observed live 2026-12-31:
+// Sylhet returned 2 m³/s from Vercel, 62 m³/s elsewhere, same coordinates).
+// So query the 3x3 grid around each verified channel cell and select the
+// dominant channel series (highest mean discharge) per city at runtime.
+function gridAround(cell: { latitude: number; longitude: number }) {
+  const points: { latitude: number; longitude: number }[] = [];
+  for (const dLat of [-0.05, 0, 0.05]) {
+    for (const dLng of [-0.05, 0, 0.05]) {
+      points.push({
+        latitude: Number((cell.latitude + dLat).toFixed(4)),
+        longitude: Number((cell.longitude + dLng).toFixed(4)),
+      });
+    }
+  }
+  return points;
+}
+
+const SYLHET_GRID = gridAround(SYLHET_RIVER_CELL);
+const SUNAMGANJ_GRID = gridAround(SUNAMGANJ_RIVER_CELL);
+const ALL_GRID_POINTS = [...SYLHET_GRID, ...SUNAMGANJ_GRID];
+
 const OPEN_METEO_FLOOD_URL =
-  `https://flood-api.open-meteo.com/v1/flood?latitude=${SYLHET_RIVER_CELL.latitude},${SUNAMGANJ_RIVER_CELL.latitude}` +
-  `&longitude=${SUNAMGANJ_RIVER_CELL.longitude},${SUNAMGANJ_RIVER_CELL.longitude}` +
+  `https://flood-api.open-meteo.com/v1/flood?latitude=${ALL_GRID_POINTS.map((pt) => pt.latitude).join(",")}` +
+  `&longitude=${ALL_GRID_POINTS.map((pt) => pt.longitude).join(",")}` +
   "&daily=river_discharge&forecast_days=30&timezone=GMT";
 
 const CACHE_TTL_MS = 30 * 60 * 1000; // 30 minutes
@@ -95,8 +117,22 @@ export async function GET() {
 
     const raw = (await res.json()) as OpenMeteoLocationPayload | OpenMeteoLocationPayload[];
     const locations = Array.isArray(raw) ? raw : [raw];
-    const sylhet = normalizeSeries(locations[0]);
-    const sunamganj = normalizeSeries(locations[1]);
+    const dominantSeries = (offset: number, count: number) => {
+      let best: { date: string; discharge: number }[] = [];
+      let bestMean = -1;
+      for (let i = offset; i < offset + count; i++) {
+        const series = normalizeSeries(locations[i]);
+        if (series.length === 0) continue;
+        const mean = series.reduce((sum, pt) => sum + pt.discharge, 0) / series.length;
+        if (mean > bestMean) {
+          bestMean = mean;
+          best = series;
+        }
+      }
+      return best;
+    };
+    const sylhet = dominantSeries(0, SYLHET_GRID.length);
+    const sunamganj = dominantSeries(SYLHET_GRID.length, SUNAMGANJ_GRID.length);
 
     if (sylhet.length === 0 || sunamganj.length === 0) {
       throw new Error("Open-Meteo response missing daily river_discharge series");
