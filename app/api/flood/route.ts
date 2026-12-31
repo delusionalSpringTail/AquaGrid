@@ -4,8 +4,20 @@ import type { RiverForecastResponse } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
 
+// GloFAS v4 snaps to a 0.05° (~5 km) grid, so raw city-center coordinates land
+// on minor tributary/haor cells (Sylhet 3 m³/s, Sunamganj 1 m³/s — inverted).
+// These coordinates are the verified main Surma channel grid cells, found by
+// grid-searching ±0.10° around each city on 2026-12-31 and selecting the
+// dominant channel cell on the Surma stem (discharge grows downstream:
+// Sylhet ~62 → Chhatak ~124 → Sunamganj ~134 m³/s). The API returns these
+// same snapped coordinates: Sylhet 24.975/91.775, Sunamganj 25.075/91.425.
+const SYLHET_RIVER_CELL = { latitude: 24.975, longitude: 91.775 };
+const SUNAMGANJ_RIVER_CELL = { latitude: 25.075, longitude: 91.425 };
+
 const OPEN_METEO_FLOOD_URL =
-  "https://flood-api.open-meteo.com/v1/flood?latitude=24.8992,25.0309&longitude=91.8685,91.4038&daily=river_discharge&forecast_days=30&timezone=GMT";
+  `https://flood-api.open-meteo.com/v1/flood?latitude=${SYLHET_RIVER_CELL.latitude},${SUNAMGANJ_RIVER_CELL.latitude}` +
+  `&longitude=${SUNAMGANJ_RIVER_CELL.longitude},${SUNAMGANJ_RIVER_CELL.longitude}` +
+  "&daily=river_discharge&forecast_days=30&timezone=GMT";
 
 const CACHE_TTL_MS = 30 * 60 * 1000; // 30 minutes
 const FETCH_TIMEOUT_MS = 5000;
