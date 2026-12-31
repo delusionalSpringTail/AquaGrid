@@ -25,11 +25,28 @@ const hindSiliguri = Hind_Siliguri({
 });
 
 export const metadata: Metadata = {
+  metadataBase: new URL("https://aquagrid-web.vercel.app"),
   title: "AquaGrid — Flood Disaster Command Center",
   manifest: "/manifest.webmanifest",
   icons: { icon: "/icon.svg" },
   description:
     "Real-time flood response and SOS dispatch console for the Sylhet–Chhatak–Sunamganj Surma River corridor.",
+  openGraph: {
+    title: "AquaGrid — Real-Time Flood Rescue Command Center",
+    description:
+      "AI-ranked SOS queue, flood-aware road/boat routing, offline-first citizen SOS and live shelter capacity for the Surma River Basin.",
+    url: "https://aquagrid-web.vercel.app",
+    siteName: "AquaGrid",
+    type: "website",
+    images: [{ url: "/og.jpg", width: 1200, height: 630, alt: "AquaGrid flood rescue command dashboard" }],
+  },
+  twitter: {
+    card: "summary_large_image",
+    title: "AquaGrid — Real-Time Flood Rescue Command Center",
+    description:
+      "AI-ranked SOS queue, flood-aware road/boat routing and offline-first citizen SOS for the Surma River Basin.",
+    images: ["/og.jpg"],
+  },
 };
 
 // Runs before first paint so the saved theme applies with no flash or
