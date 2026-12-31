@@ -86,7 +86,7 @@ export async function GET() {
   try {
     const res = await fetch(OPEN_METEO_FLOOD_URL, {
       signal: controller.signal,
-      next: { revalidate: 1800 },
+      cache: "no-store",
     });
 
     if (!res.ok) {
@@ -121,7 +121,11 @@ export async function GET() {
       expiresAt: Date.now() + CACHE_TTL_MS,
     };
 
-    return NextResponse.json(payload);
+    return NextResponse.json(payload, {
+      headers: {
+        "x-aquagrid-flood-cells": `${SYLHET_RIVER_CELL.latitude},${SYLHET_RIVER_CELL.longitude};${SUNAMGANJ_RIVER_CELL.latitude},${SUNAMGANJ_RIVER_CELL.longitude}`,
+      },
+    });
   } catch (err) {
     console.warn(
       "[aquagrid] Open-Meteo Flood API unavailable, using static fallback:",
